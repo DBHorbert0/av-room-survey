@@ -1,0 +1,43 @@
+# Survey file, `avsurvey.survey` version 1
+
+One JSON file per room. Meters and radians. RoomPlan's frame: x right, y up, z toward the viewer, floor at y = 0. Plan points are `[x, z]`.
+
+**Read final geometry from `resolveRoom(survey)` in `src/model/resolve.js`, not from this file.** The file holds what was scanned and typed. `resolveRoom` applies the entered values.
+
+## Dimension
+```json
+{ "scanned": 8.555, "override": 8.572, "verified": true }
+```
+Value used: `override` if set, else `scanned`. The scanned number is never changed. `verified` means a person confirmed the value in use. Address one as `walls/<id>/width` with `getDim` and `setDim`.
+
+## Survey
+| Field | Content |
+|---|---|
+| `schema`, `schemaVersion`, `id`, `createdAt`, `updatedAt` | File identity |
+| `info` | roomName, client, site, floor, surveyedBy, surveyDate, notes |
+| `source` | `kind` (sample, manual, import), label, file, `turnedBy` (rotation applied on import), importNotes |
+| `room.ceilingHeight` | Dimension |
+| `room.walls[]` | below |
+| `room.openings[]` | below |
+| `room.objects[]` | id, kind, label, `position` (center), `axis`, Dimensions width, depth, height |
+| `room.measurements[]` | id, label, `value` (Dimension) |
+| `pins[]` | Site items, below |
+| `noneFound[]` | Optional. Kinds of site item someone looked for and did not find |
+| `photos[]` | Reserved, empty. Photos are to be separate files named here |
+
+**Wall:** id, label (A, B, C clockwise), `position` (center `[x,y,z]`), `axis` (unit `[x,z]`, left to right **seen from inside**), Dimensions `width` (length) and `height`, `thickness` (drawing only), confidence, curved, `topProfile` (outline of an uneven wall as `[from left corner, up from base]`, or null), `assumed` (added to close a gap). A wall `height` with both values null follows the ceiling.
+
+**Opening:** id, `kind` (door, window, opening), label, `wallId`, Dimensions `offset` (left corner of the wall to the left edge, seen from inside), `sill`, `width`, `height`.
+
+## What `resolveRoom` returns
+- `walls[]`: id, label, `a` and `b` (corners, left to right), `u` (direction), `out` (unit vector away from the room), length, height, base, thickness, profile, followsCeiling, `openings[]` with x0, x1, sill, head, width, height
+- `objects[]`: center, axis, bottom, width, depth, height
+- `closed`, `floorArea` (null if open), `ceilingHeight`, `bounds`, `loops`, `warnings[]`
+
+## Pins (site items)
+id, `kind` (see `pin-kinds.js`), label (tag such as P1, never reused while a higher one exists), `place` (wall, floor, ceiling, room), `wallId` (null for room), details, followUp, and three Dimensions whose values may both be null when not measured: `along` (from the wall's left corner, seen from inside), `away` (from the wall face into the room; floor and ceiling only), `height` (above the floor).
+
+Read positions from `resolvePins(survey, resolvedRoom)` in `pins.js`: point = `a + u * along - out * away`, so a pin moves with corrected walls.
+
+## Adding a scan format
+A reader is `{ name, find(json), read(part) }` in `src/import`. `read` returns plain meters (see the comment on `buildSurvey`). Openings need a center. `buildSurvey` handles rotation, left-to-right order, lettering and floor level.

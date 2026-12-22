@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AV room survey</title>
+<meta name="claude:search" content="A site survey tool for AV designers. It turns a room scan or hand measurements into a floor plan, wall elevations and a dimension schedule in feet and inches. Tap any dimension to correct it and mark it verified, record site items such as power, data and glare, then save the drawings, a survey report or a survey file. White drawing sheets under a tape-measure yellow header.">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><meta name="theme-color" content="#ffd21f">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e7e6e2,#1d1d1b);--card:light-dark(#fff,#2a2a27);--ink:light-dark(#16181a,#f3f2ee);--soft:light-dark(#5b5f63,#b4b2aa);--line:light-dark(#d5d3cc,#45443f);--ok:light-dark(#0b6b4f,#63d3ac);--bad:light-dark(#b3261b,#ff9a8f);--y:#ffd21f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-x:clip}
+button,select,input,textarea{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:8px;min-height:44px;padding:8px 12px}
+button{cursor:pointer}button:disabled{opacity:.45}:focus-visible{outline:3px solid #1a6dd6;outline-offset:2px}
+.main{background:#16181a;color:#fff;border-color:#16181a;font-weight:650}
+header{background:var(--y);color:#16181a;padding:18px max(16px,3vw) 0}
+header button{background:#ffffffb0;color:#16181a;border-color:#16181a55}header .main{background:#16181a;color:#fff}
+.top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;padding-bottom:14px}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.05;margin:0 0 6px;font-weight:800;letter-spacing:-.02em;overflow-wrap:anywhere}
+.top p{margin:0}.btns{display:flex;flex-wrap:wrap;gap:8px}
+.tape{height:14px;margin:0 calc(-1*max(16px,3vw));background:repeating-linear-gradient(90deg,#16181a 0 1.5px,transparent 1.5px 12px) 0 100%/100% 6px no-repeat,repeating-linear-gradient(90deg,#16181a 0 2px,transparent 2px 72px);position:relative}
+.tape i{position:absolute;inset:0 auto 0 0;background:#0b6b4f}
+.note{margin:0;padding:10px max(16px,3vw);background:#b3261b;color:#fff;font-weight:600}
+nav{display:none}.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}nav [aria-pressed=true],.tabs [aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:650}
+[data-view=items] #dims,[data-view=items] #add,body:not([data-view=items]) #items{display:none}
+main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:24px;padding:20px max(16px,3vw) 60px;align-items:start}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+#sheets{overflow-x:auto;display:grid;gap:18px}#sheets.big .sheet{width:220%}@media(min-width:901px){#sheets.tall:not(.big) .sheet{max-width:820px}}
+.sheet{background:#fff;box-shadow:0 1px 3px #0004}.sheet svg{display:block;width:100%;height:auto}.sheet [data-ref]{cursor:pointer}.sheet rect[data-ref]:hover{fill:#ffd21f66}
+aside h3{font-size:16px;margin:20px 0 4px}h2{font-size:20px;line-height:1.2;margin:0 0 8px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto 68px;gap:10px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px 10px}
+.row b{font-variant-numeric:tabular-nums;white-space:nowrap}.row i{font-style:normal;font-size:14px;color:var(--soft)}.row .verified{color:var(--ok);font-weight:650}.row .missing{color:var(--bad)}
+.pin{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:start;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px}.pin span,.pin small{overflow-wrap:anywhere}.pin small{font-size:14px;color:var(--soft)}.pin i{font-style:normal;font-size:14px;font-weight:650}small.danger{color:var(--bad)}
+.tools.small{margin:8px 0 0;align-items:center;gap:8px 16px}.small .tick{margin:0;min-height:44px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#checks:not(:empty){background:var(--card);padding:14px 16px;border-radius:8px;margin-bottom:12px}#checks h2{color:var(--bad)}#checks ul{margin:0 0 8px;padding-left:20px}
+dialog{border:0;border-radius:14px;background:var(--bg);color:var(--ink);padding:20px;width:min(480px,calc(100vw - 24px));max-height:88dvh;overflow:auto}dialog::backdrop{background:#0008}
+dialog p{margin:0 0 12px;color:var(--soft)}.field{display:block;margin:0 0 12px}.field input,.field select,textarea{display:block;width:100%;margin-top:4px}
+.len{border:0;padding:0;margin:0 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.len legend{margin-bottom:4px}.len input{width:76px;font-size:20px}.len select{font-size:18px}
+.len label{display:inline-flex;gap:6px;align-items:center}
+.seg{border-top:1px solid var(--line);padding:12px 0 2px}.seg>label{display:block;margin-bottom:12px}
+.tick{display:flex;gap:10px;align-items:center;margin:4px 0 14px}.tick input{width:24px;height:24px;min-height:0;accent-color:#0b6b4f}
+.danger{color:var(--bad)}.actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}dialog p.error{color:var(--bad);font-weight:600;margin:10px 0 0}dialog p.error:empty{display:none}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#16181a;color:#fff;padding:12px 16px;border-radius:10px;max-width:calc(100vw - 32px);width:max-content;z-index:5;border:1px solid #fff4}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}.tabs{display:none}nav{display:grid;grid-template-columns:repeat(3,1fr);position:sticky;top:0;z-index:3;background:var(--bg);padding:10px max(16px,3vw) 0;gap:8px}nav button{padding:8px 4px}
+[data-view=draw] aside,[data-view=dims] section,[data-view=items] section{display:none}}
+</style></head>
+<body data-view="draw">
+<header><div class="top"><div><h1 id="name">Room survey</h1><p id="count">Loading the room</p></div>
+<div class="btns"><button id="pdf" class="main">Save PDF</button><button id="report" class="main">Save report</button><button id="json">Save survey file</button><button id="open">Open scan or survey</button><button id="new">New room</button></div></div>
+<div class="tape"><i id="bar"></i></div></header>
+<p class="note" id="sample" hidden>Sample room. These dimensions are invented for testing.</p>
+<p class="note" id="unsaved" hidden>This device is not keeping changes. Save the survey file before you close the page.</p>
+<nav aria-label="View"><button data-view="draw" aria-pressed="true">Drawings</button><button data-view="dims" aria-pressed="false">Dimensions</button><button data-view="items" aria-pressed="false">Site items</button></nav>
+<main><section><div class="tools"><select id="show" aria-label="Pages to show"><option value="drawings">Drawings</option><option value="report">Report</option></select><select id="paper" aria-label="Paper size"><option value="letter">Letter</option><option value="tabloid">Tabloid 11 x 17</option></select><button id="zoom">Zoom in</button><button id="loadsample">Load sample room</button></div><div id="sheets"></div></section>
+<aside><div class="tabs" role="group" aria-label="Side list"><button data-view="dims" aria-pressed="true">Dimensions</button><button data-view="items" aria-pressed="false">Site items</button></div><div class="tools"><button id="add">Add item</button><button id="info">Room details</button><button id="undo">Undo</button></div><div id="dims"><div id="checks"></div><p>Tap a dimension here or on a drawing to correct or verify it.</p><div id="list"></div></div><div id="items"></div></aside></main>
+<input type="file" id="file" hidden><dialog id="dialog"></dialog><div id="toast" role="status" hidden></div>
+<script src="vendor/jspdf.umd.min.js" defer></script><script type="module" src="src/ui/app.js"></script>
+</body></html>

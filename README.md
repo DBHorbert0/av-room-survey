@@ -1,0 +1,46 @@
+# AV room survey, stage one
+
+Static web app: no build step, no server code. Serve this folder over https and open `index.html`.
+
+| Folder | Holds | May import |
+|---|---|---|
+| `src/model` | Room model, edits, corner solving, units. No interface code | itself |
+| `src/import` | One reader per scan format | model |
+| `src/drawing` | Sheets (plan, elevations, schedule) as a shape list, drawn to SVG and PDF | model |
+| `src/report` | The survey report (summary, key plan, site items, dimensions), as the same kind of shape list | model, drawing |
+| `src/sample` | The labeled sample room | model |
+| `src/ui` | Screen code, saving files | everything |
+| `vendor` | jsPDF 4.2.1, unmodified | |
+
+- Data structure: `DATA-MODEL.md`.
+- Tests: `npm test` (Node 22, nothing to install).
+- New release: change `VERSION` in `sw.js`. New source file: add it to `FILES` there, or it will be missing offline.
+- RoomTrace's own JSON layout: write `src/import/roomtrace.js`. Nothing else should need to change.
+
+## Decisions
+- An entered length moves the corners. Entered lengths hold, wall directions stay as scanned, and unmeasured walls absorb the difference. Lengths that cannot all fit are reported.
+- Scanned values show to 1/2", entered values to 1/8". A plus-minus sign marks anything not verified.
+- Walls that reach the scanned ceiling (within 6") follow the ceiling height.
+- The plan is turned so walls sit square to the page. Up is not north.
+- Drawings pick the largest standard scale that fits Letter or Tabloid.
+
+- Site items carry a tag that is never shifted when another item is removed, so notes made on site stay right.
+- A kind of site item with no entries is "not recorded" until someone ticks "Looked, none found".
+- The report is separate from the drawing set and always prints on Letter, portrait.
+
+## Assumptions the project plan may settle
+- The report's sections, order and wording are a proposal. The real report format is not confirmed.
+- Wall lines are inside faces. Thickness is drawn at about 4 3/4" when the scan gives none.
+- Paper sizes, title block contents, sheet order, and rounding.
+- One survey file holds one room.
+
+## Known limits
+- Site items show in the report only, not on the plan or elevation drawings.
+- No photos in the survey or the report yet.
+- One "measured on site" tick covers all the lengths of a site item.
+- No real RoomTrace file has been read. The Apple reader was checked against one public sample file only.
+- Not confirmed on an iPhone or iPad. Tested in Chromium at phone and tablet sizes.
+- Curved walls are drawn straight. Door swing is not drawn, because scans do not give it.
+- Heights along a sloped or stepped wall top are drawn but not dimensioned.
+- Niches and soffits have no item type. Enter a niche as extra walls in a typed-in room, or record it under Other measurement.
+- Very short walls can have crowded dimension text on the plan. The schedule always lists every value.
