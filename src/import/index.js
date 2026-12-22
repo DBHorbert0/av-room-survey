@@ -14,7 +14,7 @@ export function importJson(json, fileName = '') {
     if (!part) continue;
     const input = r.read(part);
     if (!input.walls.length) throw new Error('This scan file has no walls in it.');
-    return buildSurvey({ ...input, info: { roomName: fileName.replace(/\.[^.]+$/, '') || 'Imported room' }, source: { kind: 'import', label: r.name, file: fileName } });
+    return buildSurvey({ ...input, info: { roomName: fileName.replace(/\.[^.]+$/, '') || 'Imported room', ...input.info }, source: { kind: 'import', label: r.name, file: fileName } });
   }
   const e = new Error('This file is not in a layout the app knows yet.');
   e.outline = outline(json);

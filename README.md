@@ -16,7 +16,7 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - Data structure: `DATA-MODEL.md`.
 - Tests: `npm test` (Node 22, nothing to install).
 - New release: change `VERSION` in `sw.js`. New source file: add it to `FILES` there, or it will be missing offline.
-- RoomTrace's own JSON layout: write `src/import/roomtrace.js`. Nothing else should need to change.
+- RoomTrace's own JSON layout: `src/import/roomtrace.js`. It reads walls, doors, windows and openings, and ignores the photos inside the file.
 
 ## Decisions
 - An entered length moves the corners. Entered lengths hold, wall directions stay as scanned, and unmeasured walls absorb the difference. Lengths that cannot all fit are reported.
@@ -42,7 +42,8 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - A picture taken from inside the app may not also be in the phone's photo library.
 - Photos are cut down to 1800 pixels on the long side, and the location stored in them is dropped.
 - One "measured on site" tick covers all the lengths of a site item.
-- No real RoomTrace file has been read. The Apple reader was checked against one public sample file only.
+- The RoomTrace reader was checked against one real export (one rectangular room, no windows). Windows, several rooms and uneven ceilings are untested. RoomTrace's JSON has no furniture or displays. The Apple reader was checked against one public sample file only.
+- Short wall pieces (under 12") that run out of the room at a corner are left out of a RoomTrace import and listed in the notes.
 - Not confirmed on an iPhone or iPad. Tested in Chromium at phone and tablet sizes.
 - Curved walls are drawn straight. Door swing is not drawn, because scans do not give it.
 - Heights along a sloped or stepped wall top are drawn but not dimensioned.

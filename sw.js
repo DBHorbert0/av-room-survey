@@ -1,6 +1,6 @@
 // Keeps a full copy of the app on the device so it opens with no signal.
 // Change VERSION with every release, and list every file the app loads.
-const VERSION = 'av-survey-5';
+const VERSION = 'av-survey-6';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'vendor/jspdf.umd.min.js',
   'src/ui/app.js', 'src/ui/save-file.js', 'src/ui/site-items.js', 'src/ui/photos.js', 'src/ui/photo-store.js', 'src/files/zip.js', 'src/files/bundle.js', 'src/sample/sample-room.js',
   'src/import/index.js', 'src/import/roomtrace.js', 'src/import/apple-captured-room.js',
