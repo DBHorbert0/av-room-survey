@@ -242,8 +242,14 @@ export const setDim = (survey, ref, { override, verified }) => edit(survey, s =>
   if (group === 'walls' && field === 'width') {
     s.room.walls.find(w => w.id === id).assumed = false; // someone has now said how long it is
     relay(s.room);
+    unhook(s);
   }
 });
+
+/** Site items and photos on a wall that no longer exists (a guessed wall whose gap closed) stay, without a wall. */
+function unhook(s) {
+  for (const p of [...s.pins, ...s.photos]) if (p.wallId != null && !s.room.walls.some(w => w.id === p.wallId)) p.wallId = null;
+}
 
 export const setInfo = (survey, info) => edit(survey, s => Object.assign(s.info, info));
 
@@ -331,7 +337,6 @@ export function readSurvey(data) {
   for (const p of data.pins) {
     if (typeof p?.id !== 'string' || typeof p.label !== 'string' || typeof p.details !== 'string') bad('site item');
     if (!Object.hasOwn(PIN_KINDS, p.kind) || !Object.hasOwn(PIN_PLACES, p.place)) bad('site item kind');
-    if (p.wallId != null && !r.walls.some(w => w.id === p.wallId)) bad('site item wall');
     for (const n of ['along', 'away', 'height']) if (!dimOk(p[n])) bad(`site item ${n}`);
   }
   if (!Array.isArray(data.photos)) bad('no photo list');
@@ -340,6 +345,7 @@ export function readSurvey(data) {
     if (typeof p?.id !== 'string' || !/^[\w-]{1,80}$/.test(p.id) || typeof p.caption !== 'string' || !(p.width > 0 && p.height > 0)) bad('photo');
     if (p.pinId != null && !data.pins.some(x => x.id === p.pinId)) bad('photo item');
   }
+  unhook(data);
   if (data.noneFound != null && !Array.isArray(data.noneFound)) bad('site item list');
   return data;
 }

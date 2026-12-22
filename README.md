@@ -16,7 +16,7 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - Data structure: `DATA-MODEL.md`.
 - Tests: `npm test` (Node 22, nothing to install).
 - New release: change `VERSION` in `sw.js`. New source file: add it to `FILES` there, or it will be missing offline.
-- RoomTrace's own JSON layout: `src/import/roomtrace.js`. It reads walls, doors, windows and openings, and ignores the photos inside the file.
+- RoomTrace's own JSON layout: `src/import/roomtrace.js`. It reads walls, doors, windows and openings, and the wall photos inside the file (`jpeg.js` unpacks them). It uses RoomTrace's wall for a photo only when RoomTrace marked it as confirmed.
 
 ## Decisions
 - An entered length moves the corners. Entered lengths hold, wall directions stay as scanned, and unmeasured walls absorb the difference. Lengths that cannot all fit are reported.

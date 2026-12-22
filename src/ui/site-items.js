@@ -10,9 +10,9 @@ export function siteItems(ui) {
 
   function draw(box) {
     const s = survey(), pins = resolvePins(s, room());
-    box.innerHTML = `<p>Record what you find on site. It goes in the survey report.</p><h3>Room photos</h3>${photos.strip('', 'the room')}${Object.entries(PIN_KINDS).map(([kind, { name }]) => {
+    box.innerHTML = `<p>Record what you find on site. It goes in the survey report.</p><h3>Room photos</h3>${photos.strip('', 'the room')}${s.room.walls.filter(w => s.photos.some(p => p.wallId === w.id)).map(w => `<h4>Wall ${esc(w.label)}</h4>${photos.strip(`walls/${w.id}`, `wall ${w.label}`)}`).join('')}${Object.entries(PIN_KINDS).map(([kind, { name }]) => {
       const st = kindStatus(s, kind);
-      return `<h3>${esc(name)}</h3>${pins.filter(p => p.kind === kind).map(p => `<button class="pin" data-ref="pins/${esc(p.id)}"><b>${esc(p.label)}</b><span>${esc(pinLocation(p, dimText))}${p.details ? `<br><small>${esc(p.details)}</small>` : ''}${p.problem ? `<br><small class="danger">${esc(p.problem)}</small>` : ''}</span>${p.followUp ? '<i class="danger">Follow up</i>' : ''}</button>${photos.strip(p.id, p.label)}`).join('')}
+      return `<h3>${esc(name)}</h3>${pins.filter(p => p.kind === kind).map(p => `<button class="pin" data-ref="pins/${esc(p.id)}"><b>${esc(p.label)}</b><span>${esc(pinLocation(p, dimText))}${p.details ? `<br><small>${esc(p.details)}</small>` : ''}${p.problem ? `<br><small class="danger">${esc(p.problem)}</small>` : ''}</span>${p.followUp ? '<i class="danger">Follow up</i>' : ''}</button>${photos.strip(`pins/${p.id}`, p.label)}`).join('')}
         <div class="tools small"><button data-add="${kind}">Add ${esc(name.toLowerCase())}</button>${st === 'recorded' ? '' : `<label class="tick"><input type="checkbox" data-none="${kind}"${st === 'none' ? ' checked' : ''}> Looked, none found</label>`}</div>`;
     }).join('')}`;
     photos.wire(box);

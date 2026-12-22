@@ -58,10 +58,16 @@ export const roomtrace = {
     }));
     if (openings.some(o => o.kind === 'opening')) notes.push('Scans can report floor-to-ceiling glass as an open passage. Check each opening on site.');
 
+    // Pictures RoomTrace took while scanning. It says when it was unsure which wall one shows.
+    const photos = list(json.wallPhotos).filter(p => p?.jpeg && (p.photo?.roomID == null || p.photo.roomID === room.id)).map(({ jpeg, photo = {} }) => {
+      const sure = photo.wallID && photo.isAssignmentConfirmed !== false;
+      return { id: photo.id, jpeg, wallId: sure ? photo.wallID : null, caption: sure ? '' : 'Wall not identified in the scan', takenAt: typeof photo.takenAt === 'string' ? photo.takenAt : null };
+    });
+
     const day = new Date(json.createdAt ?? NaN), two = n => String(n).padStart(2, '0');
     const info = {};
     if (room.name || json.title) info.roomName = room.name || json.title;
     if (!Number.isNaN(day.getTime())) info.surveyDate = `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
-    return { walls: walls.map(({ a, b, ...w }) => w), openings, objects: [], info, importNotes: notes };
+    return { walls: walls.map(({ a, b, ...w }) => w), openings, objects: [], photos, info, importNotes: notes };
   },
 };

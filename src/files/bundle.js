@@ -24,7 +24,7 @@ export async function openSurvey(files) {
   if (!pick) throw new Error(wrong);
   let json;
   try { json = JSON.parse(new TextDecoder().decode(pick.bytes)); } catch { throw new Error(wrong); }
-  const name = pick.from ?? pick.name, survey = importJson(json, name), photos = new Map();
+  const name = pick.from ?? pick.name, photos = new Map(), survey = importJson(json, name, photos);
   for (const p of survey.photos) {
     const f = all.find(x => base(x.name) === base(photoFile(p)));
     if (f && f.bytes[0] === 0xff && f.bytes[1] === 0xd8) photos.set(p.id, f.bytes); // JPEG only

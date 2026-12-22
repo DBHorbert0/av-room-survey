@@ -47,7 +47,7 @@ test('impossible positions are reported; unmeasured ones are kept but not placed
 test('survey files: old ones without site items still open, damaged items are refused', () => {
   const old = rect(); assert.deepEqual(readSurvey(old), old);
   const s = sampleSurvey(); assert.deepEqual(readSurvey(JSON.parse(JSON.stringify(s))), s);
-  for (const [k, v] of [['kind', 'toString'], ['wallId', 'gone'], ['along', 3]]) {
+  for (const [k, v] of [['kind', 'toString'], ['along', 3]]) {
     const bad = structuredClone(s); bad.pins[0][k] = v; assert.throws(() => readSurvey(bad), /damaged/);
   }
 });

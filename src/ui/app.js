@@ -193,7 +193,7 @@ async function openFiles(files) {
     const kept = !got.photos.size || await photoStore.put([...got.photos]);
     await photoStore.load(got.survey.photos.map(p => p.id));
     const lost = got.survey.photos.filter(p => !photoStore.bytes(p.id)).length;
-    change(got.survey, `Opened ${got.name}. Undo brings the last room back.${lost ? ` ${lost} photo${lost === 1 ? ' was' : 's were'} not in the file.` : ''}${kept ? '' : ' This device is not keeping its photos, so hold on to the file.'}`);
+    change(got.survey, `Opened ${got.name}. Undo brings the last room back.${got.photos.size && got.survey.source.kind === 'import' ? ` Photos in the scan are under Site items.` : ''}${lost ? ` ${lost} photo${lost === 1 ? ' was' : 's were'} not in the file.` : ''}${kept ? '' : ' This device is not keeping its photos, so hold on to the file.'}`);
   } catch (e) {
     if (!e.outline) return say(e.message);
     dialog(`<h2>The app cannot read this layout yet</h2><p>Send this outline to Claude so a reader can be written. It lists field names and types only, not your measurements.</p>

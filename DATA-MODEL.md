@@ -23,7 +23,7 @@ Value used: `override` if set, else `scanned`. The scanned number is never chang
 | `room.measurements[]` | id, label, `value` (Dimension) |
 | `pins[]` | Site items, below |
 | `noneFound[]` | Optional. Kinds of site item someone looked for and did not find |
-| `photos[]` | id, `pinId` (null: the room in general), caption, width and height in pixels, takenAt. The picture is the separate file `photos/<id>.jpg` |
+| `photos[]` | id, what it shows (`pinId` or `wallId`; neither: the room in general), caption, width and height in pixels, takenAt. The picture is the separate file `photos/<id>.jpg` |
 
 **Wall:** id, label (A, B, C clockwise), `position` (center `[x,y,z]`), `axis` (unit `[x,z]`, left to right **seen from inside**), Dimensions `width` (length) and `height`, `thickness` (drawing only), confidence, curved, `topProfile` (outline of an uneven wall as `[from left corner, up from base]`, or null), `assumed` (added to close a gap). A wall `height` with both values null follows the ceiling.
 

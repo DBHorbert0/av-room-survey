@@ -202,7 +202,8 @@ const seePhotos = list => (list.length ? `\nPhoto${list.length > 1 ? 's' : ''} $
 function photoPages(f, photos, hasPhoto) {
   if (!photos.length) return;
   const gap = 16, bw = (W - gap) / 2, bh = 196, size = 8.5;
-  const lines = p => wrap([`Photo ${p.n}.`, p.pin ? `${p.pin.label} ${PIN_KINDS[p.pin.kind].name}${p.caption ? ':' : '.'}` : '', p.caption].filter(Boolean).join(' '), size, bw).slice(0, 8);
+  const about = p => (p.pin ? `${p.pin.label} ${PIN_KINDS[p.pin.kind].name}` : p.wall ? `Wall ${p.wall.label}` : '');
+  const lines = p => wrap([`Photo ${p.n}.`, about(p) && `${about(p)}${p.caption ? ':' : '.'}`, p.caption].filter(Boolean).join(' '), size, bw).slice(0, 8);
   heading(f, 'Photos', bh + 40);
   for (let i = 0; i < photos.length; i += 2) {
     const pair = photos.slice(i, i + 2), text = pair.map(lines), tall = p => Math.min(bh, bw * p.height / p.width);
