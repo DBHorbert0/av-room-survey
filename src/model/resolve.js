@@ -2,8 +2,8 @@
 // Drawings, calculators, the 3D view and AR should all read this result, never
 // the raw survey. No interface code.
 import { valueOf } from './dimension.js';
-import { wallEnds } from './survey.js';
-import { sub, len, solveCorners, traceLoops } from './geometry.js';
+import { wallEnds, findGap } from './survey.js';
+import { sub, len, follow, solveCorners, traceLoops } from './geometry.js';
 import { formatFtIn } from './units.js';
 
 /**
@@ -54,18 +54,9 @@ export function resolveRoom(survey) {
 
   // Furniture moves with the wall it stands near.
   const objects = room.objects.map(o => {
-    const p = [o.position[0], o.position[2]];
-    let W = 0, dx = 0, dz = 0;
-    ends.forEach((e, i) => {
-      const d = sub(e.b, e.a), t = Math.max(0, Math.min(1, ((p[0] - e.a[0]) * d[0] + (p[1] - e.a[1]) * d[1]) / (d[0] ** 2 + d[1] ** 2)));
-      const q = [e.a[0] + d[0] * t, e.a[1] + d[1] * t], k = 1 / (len(sub(p, q)) ** 2 + 1e-4), w = walls[i];
-      W += k;
-      dx += k * ((w.a[0] - e.a[0]) * (1 - t) + (w.b[0] - e.b[0]) * t);
-      dz += k * ((w.a[1] - e.a[1]) * (1 - t) + (w.b[1] - e.b[1]) * t);
-    });
     return {
       id: o.id, kind: o.kind, label: o.label, axis: o.axis, dims: o,
-      center: W ? [p[0] + dx / W, p[1] + dz / W] : p,
+      center: follow([o.position[0], o.position[2]], ends, walls),
       bottom: Math.max(0, o.position[1] - (o.height.scanned ?? valueOf(o.height)) / 2),
       width: valueOf(o.width), depth: valueOf(o.depth), height: valueOf(o.height),
     };
@@ -75,7 +66,9 @@ export function resolveRoom(survey) {
   const outline = loops.filter(l => l.area > 0), closed = outline.length > 0;
   const inLoop = new Set(loops.flatMap(l => l.walls));
   const loose = walls.filter(w => !inLoop.has(w.id));
-  if (!closed) warnings.push('The room outline is not closed. Some walls are missing from the scan.');
+  const gap = closed ? null : findGap(room);
+  if (!closed && survey.source.kind === 'manual') warnings.push(`The room outline is not closed${gap ? `. The last wall ends ${formatFtIn(gap.length)} from where the first one starts` : ''}. Check that each length is on the right wall, or add the missing wall.`);
+  else if (!closed) warnings.push('The room outline is not closed. Some walls are missing from the scan.');
   else if (loose.length) warnings.push(`Not part of the room outline: wall ${loose.map(w => w.label).join(', ')}.`);
   const xs = walls.flatMap(w => [w.a[0], w.b[0]]), zs = walls.flatMap(w => [w.a[1], w.b[1]]);
   return {

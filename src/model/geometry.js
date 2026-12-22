@@ -33,6 +33,19 @@ export function cluster(ends, tolerance = 0.25) {
   return { nodes, nodeOf: (id, end) => index.get(`${id}|${end}`) };
 }
 
+/** Where plan point p goes when walls [{a,b}] move from `before` to `after`: it follows the walls it is near. */
+export function follow(p, before, after) {
+  let W = 0, dx = 0, dz = 0;
+  before.forEach((e, i) => {
+    const d = sub(e.b, e.a), t = Math.max(0, Math.min(1, ((p[0] - e.a[0]) * d[0] + (p[1] - e.a[1]) * d[1]) / (d[0] ** 2 + d[1] ** 2)));
+    const q = [e.a[0] + d[0] * t, e.a[1] + d[1] * t], k = 1 / (len(sub(p, q)) ** 2 + 1e-4) ** 2, w = after[i];
+    W += k;
+    dx += k * ((w.a[0] - e.a[0]) * (1 - t) + (w.b[0] - e.b[0]) * t);
+    dz += k * ((w.a[1] - e.a[1]) * (1 - t) + (w.b[1] - e.b[1]) * t);
+  });
+  return W ? [p[0] + dx / W, p[1] + dz / W] : p;
+}
+
 /** Closed loops of walls, following each wall from its left end to its right end. */
 export function traceLoops(ends, nodeOf) {
   const loops = [], used = new Set();

@@ -32,7 +32,7 @@ test('sample room: letters run clockwise, outline closes, area is right', () => 
 });
 
 test('entering one length moves the unmeasured wall opposite and keeps corners square', () => {
-  let s = rect();
+  let s = rect(); delete s.room.chain; // as if scanned
   s.room.walls.forEach(w => { w.width.scanned = w.width.override; w.width.override = null; });
   s = setDim(s, `walls/${s.room.walls[0].id}/width`, { override: 21 * FT, verified: true });
   const r = resolveRoom(s);
@@ -42,7 +42,7 @@ test('entering one length moves the unmeasured wall opposite and keeps corners s
 });
 
 test('entered lengths that disagree are reported', () => {
-  let s = rect();
+  let s = rect(); delete s.room.chain; // as if scanned
   s = setDim(s, `walls/${s.room.walls[0].id}/width`, { override: 21 * FT });
   assert.ok(resolveRoom(s).warnings.some(w => /turn|does not fit/.test(w)));
 });
@@ -75,7 +75,7 @@ test('orientation holds whichever way the scan listed each wall, at any rotation
 });
 
 test('partial scan: draws, warns, and the gap can be filled', () => {
-  const s = rect(); s.room.walls.splice(2, 1);
+  const s = rect(); delete s.room.chain; s.source.kind = 'import'; s.room.walls.splice(2, 1);
   const r = resolveRoom(s);
   assert.equal(r.closed, false); assert.equal(r.floorArea, null);
   drawingSet(s);
@@ -126,4 +126,62 @@ test('uneven wall tops keep their left-to-right shape when a wall is turned arou
 test('typed-in room: changing the ceiling changes every wall', () => {
   const r = resolveRoom(setDim(rect(), 'room/ceilingHeight', { override: 12 * FT }));
   r.walls.forEach(w => close(w.height, 12 * FT));
+});
+
+// ---- Typed-in rooms: correcting lengths ----
+const typed = (lengths, turn = 90) => surveyFromSegments(lengths.map(l => ({ length: l * FT, turn })), 9 * FT, { verified: true });
+const fix = (s, n, l) => setDim(s, `walls/wall-${n}/width`, { override: l * FT, verified: true });
+const is8x12 = s => {
+  const r = resolveRoom(s);
+  assert.ok(r.closed); assert.deepEqual(r.warnings, []); close(r.floorArea / FT ** 2, 96, 0.01);
+  for (const w of r.walls) assert.ok(r.walls.some(x => Math.hypot(x.a[0] - w.b[0], x.a[1] - w.b[1]) < 1e-6), 'each wall ends where another starts');
+  return r;
+};
+
+test('lengths put on the wrong walls, then corrected in any order, close the room', () => {
+  for (const turn of [90, -90]) for (const order of [[[3, 8], [4, 12]], [[4, 12], [3, 8]]]) {
+    let s = typed([8, 12, 12, 8], turn);
+    assert.match(resolveRoom(s).warnings.join(), /last wall ends 5'-8"/);
+    for (const [n, l] of order) s = fix(s, n, l);
+    is8x12(s);
+    is8x12(readSurvey(JSON.parse(JSON.stringify(s))));
+  }
+});
+
+test('a typed-in room saved with misplaced walls by an earlier version is repaired on opening', () => {
+  for (const turn of [90, -90]) {
+    const s = typed([8, 12, 12, 8], turn);
+    delete s.room.chain;
+    if (turn > 0) { s.room.walls[1].axis = s.room.walls[1].axis.map(v => -v); } // the old version could turn a wall over
+    s.room.walls.find(w => w.id === 'wall-3').width.override = 8 * FT;
+    s.room.walls.find(w => w.id === 'wall-4').width.override = 12 * FT;
+    is8x12(readSurvey(s));
+  }
+});
+
+test('things along a wall move with it when a typed-in length changes', () => {
+  let s = typed([8, 12, 8, 12]);
+  s = addObject(s, 'wall-3', 'column', 'Column', { along: 2 * FT, width: FT, depth: FT, height: 9 * FT });
+  s = fix(fix(s, 2, 15), 4, 15);
+  const r = resolveRoom(s), w = r.walls.find(x => x.id === 'wall-3'), c = r.objects[0].center;
+  close(-((c[0] - w.a[0]) * w.out[0] + (c[1] - w.a[1]) * w.out[1]), FT / 2, 0.02);
+});
+
+test('a guessed wall in a typed-in room spans the gap, and goes when the gap does', () => {
+  let s = fillGap(typed([8, 12, 8]));
+  assert.ok(resolveRoom(s).closed);
+  s = fix(s, 2, 15);
+  assert.ok(resolveRoom(s).closed); close(resolveRoom(s).floorArea / FT ** 2, 8 * 13.5, 8 * 1.5 + 0.1);
+  s = fix(fillGap(typed([8, 12, 12, 8])), 3, 8); s = fix(s, 4, 12);
+  assert.equal(is8x12(s).walls.length, 4);
+});
+
+test('a guessed wall in a scan stays joined when its length is entered', () => {
+  let s = rect(); delete s.room.chain; s.source.kind = 'import';
+  s.room.walls.forEach(w => { w.width.scanned = w.width.override; w.width.override = null; });
+  s.room.walls.splice(2, 1);
+  s = fillGap(s);
+  s = setDim(s, `walls/${s.room.walls.find(w => w.assumed).id}/width`, { override: 21 * FT, verified: true });
+  const r = resolveRoom(s);
+  assert.ok(r.closed); assert.deepEqual(r.warnings, []); close(wall(r, 'A').length, 21 * FT);
 });

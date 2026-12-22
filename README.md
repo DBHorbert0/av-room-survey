@@ -19,6 +19,7 @@ Static web app: no build step, no server code. Serve this folder over https and 
 
 ## Decisions
 - An entered length moves the corners. Entered lengths hold, wall directions stay as scanned, and unmeasured walls absorb the difference. Lengths that cannot all fit are reported.
+- That applies to scans. In a typed-in room the walls are laid end to end again after each change, and a room that does not close is reported.
 - Scanned values show to 1/2", entered values to 1/8". A plus-minus sign marks anything not verified.
 - Walls that reach the scanned ceiling (within 6") follow the ceiling height.
 - The plan is turned so walls sit square to the page. Up is not north.

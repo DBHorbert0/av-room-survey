@@ -29,6 +29,8 @@ Value used: `override` if set, else `scanned`. The scanned number is never chang
 
 **Opening:** id, `kind` (door, window, opening), label, `wallId`, Dimensions `offset` (left corner of the wall to the left edge, seen from inside), `sill`, `width`, `height`.
 
+**Typed-in rooms:** `room.chain` lists wall ids end to end, left to right seen from inside. After a length changes, every wall is laid out again from the first one, so positions always follow the lengths. Scans have no `chain`: their corners are solved from the scanned positions. `span` on a wall added to a scan is the gap it was drawn across. Files saved without `chain` are repaired when opened.
+
 ## What `resolveRoom` returns
 - `walls[]`: id, label, `a` and `b` (corners, left to right), `u` (direction), `out` (unit vector away from the room), length, height, base, thickness, profile, followsCeiling, `openings[]` with x0, x1, sill, head, width, height
 - `objects[]`: center, axis, bottom, width, depth, height

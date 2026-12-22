@@ -1,7 +1,7 @@
 // The survey file: creation, validation, and edits. No interface code.
 // See DATA-MODEL.md for the full description.
 import { scanned, entered, valueOf } from './dimension.js';
-import { sub, len, cross, insideWalls, cluster, traceLoops } from './geometry.js';
+import { sub, len, cross, follow, insideWalls, cluster, traceLoops } from './geometry.js';
 import { PIN_KINDS, PIN_PLACES } from './pin-kinds.js';
 
 export const SCHEMA = 'avsurvey.survey';
@@ -20,8 +20,9 @@ const now = () => new Date().toISOString();
  *   openings: { id?, kind, center:[x,y,z], width, height, wallId?, confidence? }
  *   objects:  { id?, kind, center:[x,y,z], axis:[x,z], width, height, depth, confidence? }
  * makeDim wraps each number (scanned by default).
+ * oriented: the walls already run left to right as seen from inside.
  */
-export function buildSurvey({ walls, openings = [], objects = [], source, info = {}, importNotes = [] }, makeDim = scanned) {
+export function buildSurvey({ walls, openings = [], objects = [], source, info = {}, importNotes = [], oriented = false }, makeDim = scanned) {
   const notes = [...importNotes];
   const ws = walls.map((w, i) => ({ id: w.id ?? `wall-${i + 1}`, ...w }));
 
@@ -44,7 +45,7 @@ export function buildSurvey({ walls, openings = [], objects = [], source, info =
   });
   // Orient each wall so it runs left to right as seen from inside the room.
   const mid = built.reduce((m, x) => [m[0] + x.p[0] / built.length, m[1] + x.p[2] / built.length], [0, 0]);
-  for (const x of built) {
+  if (!oriented) for (const x of built) {
     const m = [x.p[0], x.p[2]], n = [-x.u[1], x.u[0]], e = 0.05;
     const plus = insideWalls([m[0] + n[0] * e, m[1] + n[1] * e], built);
     const minus = insideWalls([m[0] - n[0] * e, m[1] - n[1] * e], built);
@@ -136,7 +137,7 @@ export function labelOpenings(room) {
 /** Wall end points as scanned, before any entered length is applied. */
 export function wallEnds(room) {
   return room.walls.map(w => {
-    const h = (w.width.scanned ?? w.width.override) / 2, [x, , z] = w.position, u = w.axis;
+    const h = (w.span ?? w.width.scanned ?? w.width.override) / 2, [x, , z] = w.position, u = w.axis;
     return { id: w.id, a: [x - u[0] * h, z - u[1] * h], b: [x + u[0] * h, z + u[1] * h] };
   });
 }
@@ -154,9 +155,68 @@ export function surveyFromSegments(segments, height, { verified = false, info = 
     dir += turn * Math.PI / 180;
     return { id: `wall-${i + 1}`, center, axis: u, width: length, height };
   });
-  const survey = buildSurvey({ walls, info, source: { kind: 'manual', label: 'Typed in by hand' } }, m => entered(m, verified));
+  // Someone who went around to the left typed every wall right to left: turn them all over.
+  const wentLeft = segments.slice(0, -1).reduce((t, { turn = 90 }) => t + turn, 0) < 0;
+  if (wentLeft) for (const w of walls) w.axis = w.axis.map(v => -v);
+  const survey = buildSurvey({ walls, info, oriented: true, source: { kind: 'manual', label: 'Typed in by hand' } }, m => entered(m, verified));
+  survey.room.chain = walls.map(w => w.id);
+  if (wentLeft) survey.room.chain.reverse();
   for (const w of survey.room.walls) w.height = entered(null); // empty: follow the ceiling
   return survey;
+}
+
+/**
+ * Puts the walls of a typed-in room end to end again, in order, after a length
+ * changes. room.chain lists them left to right, seen from inside. Positions in a
+ * typed-in room come only from the lengths and turns, so none is kept as measured.
+ */
+function relay(room) {
+  if (!room.chain) return;
+  const before = wallEnds(room), byId = id => room.walls.find(w => w.id === id);
+  const start = before.find(e => e.id === room.chain[0]).a;
+  let p = start;
+  for (const id of room.chain) {
+    const w = byId(id);
+    if (w.assumed) { // still a guess: it spans whatever gap is left
+      const d = sub(start, p), L = len(d);
+      if (L < 0.05) {
+        if (room.openings.some(o => o.wallId === id)) w.assumed = false;
+        else { room.walls = room.walls.filter(x => x !== w); room.chain = room.chain.filter(x => x !== id); continue; }
+      } else { w.width.override = L; w.axis = [d[0] / L, d[1] / L]; }
+    }
+    const L = valueOf(w.width), q = [p[0] + w.axis[0] * L, p[1] + w.axis[1] * L];
+    w.position = [(p[0] + q[0]) / 2, w.position[1], (p[1] + q[1]) / 2];
+    p = q;
+  }
+  const after = wallEnds(room), kept = before.filter(e => byId(e.id));
+  const moved = kept.map(e => after.find(x => x.id === e.id));
+  for (const o of room.objects) {
+    const [x, z] = follow([o.position[0], o.position[2]], kept, moved);
+    o.position = [x, o.position[1], z];
+  }
+}
+
+/**
+ * Typed-in rooms saved before room.chain existed: work out the order, and which way
+ * each wall runs, from the wall centers. Those never moved when a length was edited.
+ */
+function addChain(room) {
+  const typed = room.walls.filter(w => /^wall-\d{1,3}$/.test(w.id)).sort((p, q) => p.id.slice(5) - q.id.slice(5));
+  const rest = room.walls.filter(w => !typed.includes(w));
+  if (!typed.length || rest.length > 1) return;
+  const at = w => [w.position[0], w.position[2]];
+  let turned = 0;
+  const axes = typed.map((w, i) => {
+    const d = typed.length < 2 ? w.axis : i < typed.length - 1 ? sub(at(typed[i + 1]), at(w)) : sub(at(w), at(typed[i - 1]));
+    return d[0] * w.axis[0] + d[1] * w.axis[1] < 0 ? [-w.axis[0], -w.axis[1]] : w.axis;
+  });
+  for (let i = 1; i < axes.length; i++) turned += cross(axes[i - 1], axes[i]);
+  const flip = turned < 0;
+  typed.forEach((w, i) => { w.axis = flip ? axes[i].map(v => -v) : axes[i]; });
+  room.chain = typed.map(w => w.id);
+  if (flip) room.chain.reverse();
+  room.chain.push(...rest.map(w => w.id));
+  relay(room);
 }
 
 // ---- Edits. Each returns a new survey; the one passed in is not changed. ----
@@ -178,6 +238,11 @@ export const setDim = (survey, ref, { override, verified }) => edit(survey, s =>
   if (!d) throw new Error(`No dimension at ${ref}`);
   if (override !== undefined) d.override = override;
   if (verified !== undefined) d.verified = verified;
+  const [group, id, field] = splitRef(ref);
+  if (group === 'walls' && field === 'width') {
+    s.room.walls.find(w => w.id === id).assumed = false; // someone has now said how long it is
+    relay(s.room);
+  }
 });
 
 export const setInfo = (survey, info) => edit(survey, s => Object.assign(s.info, info));
@@ -225,8 +290,11 @@ export const fillGap = survey => edit(survey, s => {
   const g = findGap(s.room);
   if (!g) return;
   const h = valueOf(s.room.ceilingHeight), d = sub(g.to, g.from);
+  const id = newId('wall');
+  s.room.chain?.push(id);
   s.room.walls.push({
-    id: newId('wall'), label: '', position: [(g.from[0] + g.to[0]) / 2, h / 2, (g.from[1] + g.to[1]) / 2],
+    id, span: s.room.chain ? null : g.length, // where it was drawn, so its ends stay joined when its length is entered
+    label: '', position: [(g.from[0] + g.to[0]) / 2, h / 2, (g.from[1] + g.to[1]) / 2],
     axis: [d[0] / g.length, d[1] / g.length], width: entered(g.length), height: entered(null),
     thickness: DEFAULT_THICKNESS, confidence: null, curved: false, topProfile: null, assumed: true,
   });
@@ -250,12 +318,15 @@ export function readSurvey(data) {
       if (typeof x?.id !== 'string' || typeof x.label !== 'string') bad(`${g} entry`);
       for (const n of names) if (!dimOk(x[n]) || (g !== 'measurements' && !(g === 'walls' && n === 'height') && valueOf(x[n]) == null)) bad(`${g} ${n}`);
       if ((g === 'walls' || g === 'objects') && !(vec(x.position, 3) && vec(x.axis, 2))) bad(`${g} position`);
+      if (g === 'walls' && x.span != null && !num(x.span)) bad('wall span');
       if (g === 'walls' && !num(x.thickness)) bad('wall thickness');
       if (g === 'walls' && x.topProfile != null && !(Array.isArray(x.topProfile) && x.topProfile.every(p => vec(p, 2)))) bad('wall top');
       if (g === 'openings' && (!['door', 'window', 'opening'].includes(x.kind) || !r.walls.some(w => w.id === x.wallId))) bad('opening');
     }
   }
   if (!data.info || !data.source) bad('no survey details');
+  if (r.chain && !(Array.isArray(r.chain) && r.chain.length === r.walls.length && r.walls.every(w => r.chain.includes(w.id)))) bad('wall order');
+  if (data.source.kind === 'manual' && !r.chain) addChain(r);
   if (!Array.isArray(data.pins)) bad('no site items');
   for (const p of data.pins) {
     if (typeof p?.id !== 'string' || typeof p.label !== 'string' || typeof p.details !== 'string') bad('site item');
