@@ -43,3 +43,5 @@ Read positions from `resolvePins(survey, resolvedRoom)` in `pins.js`: point = `a
 
 ## Adding a scan format
 A reader is `{ name, find(json), read(part) }` in `src/import`. `read` returns plain meters (see the comment on `buildSurvey`). Openings need a center. `buildSurvey` handles rotation, left-to-right order, lettering and floor level.
+
+Furniture from a second file of the same scan goes through `addScanObjects` in `survey.js`. It turns items by `source.turnedBy`, takes the floor from walls both files share, and refuses unless at least two shared walls sit within 5 cm of their stored positions. Items already in the room, matched by id, are left alone.

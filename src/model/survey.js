@@ -107,6 +107,33 @@ export function buildSurvey({ walls, openings = [], objects = [], source, info =
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
 const titleCase = s => String(s).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, x => x.toUpperCase()).toLowerCase().replace(/^./, x => x.toUpperCase());
 
+/**
+ * Adds furniture from a second file of the same scan to a room that is already open.
+ * scan: { walls, objects } in the scan's own frame. The two files name their walls alike, so
+ * the shared walls prove that both sit in the same place. Entered dimensions are not touched.
+ * -> { survey, added }
+ */
+export function addScanObjects(survey, scan) {
+  const turn = survey.source.turnedBy ?? 0, c = Math.cos(turn), s = Math.sin(turn);
+  const rot = ([x, z]) => [x * c - z * s, x * s + z * c];
+  const pairs = scan.walls.flatMap(w => { const own = survey.room.walls.find(x => x.id === w.id); return own ? [[w, own]] : []; });
+  if (pairs.length < 2) throw new Error('This 3D file is not from the scan that is open. Open the JSON export of the same scan first, or choose both files together.');
+  const floorY = Math.min(...pairs.map(([w, own]) => w.center[1] - own.position[1]));
+  for (const [w, own] of pairs) {
+    const [x, z] = rot([w.center[0], w.center[2]]);
+    if (Math.hypot(x - own.position[0], z - own.position[2]) > 0.05) throw new Error('This 3D file does not line up with the room that is open, so nothing was added.');
+  }
+  const rank = o => ({ television: 0, chair: 2 }[o.kind] ?? 1); // displays first, chairs last
+  const fresh = scan.objects.filter(o => !survey.room.objects.some(x => x.id === o.id)).sort((p, q) => rank(p) - rank(q));
+  return { added: fresh.length, survey: edit(survey, next => next.room.objects.push(...fresh.map(o => {
+    const [x, z] = rot([o.center[0], o.center[2]]), u = rot(o.axis), l = len(u) || 1;
+    return {
+      id: o.id, kind: o.kind, label: titleCase(o.kind), position: [x, o.center[1] - floorY, z], axis: [u[0] / l, u[1] / l],
+      width: scanned(o.width), depth: scanned(o.depth), height: scanned(o.height), confidence: null,
+    };
+  }))) };
+}
+
 /** A, B, C ... clockwise from the top-left of the plan; walls outside a loop follow. */
 export function labelWalls(room) {
   const ends = wallEnds(room), { nodeOf } = cluster(ends);

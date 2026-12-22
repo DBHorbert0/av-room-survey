@@ -98,7 +98,7 @@ function summary(f, survey, room, pins, lost) {
   for (const l of wrap(info.roomName || 'Untitled room', 22, W, true).slice(0, 3)) { s.text(M, f.y + 11, l, left({ size: 22, bold: true })); f.y += 26; }
   f.y += 4;
 
-  const own = listDimensions(survey, room).filter(r => !r.follows), done = own.filter(r => r.dim.verified).length;
+  const own = listDimensions(survey, room).filter(r => !r.follows && !r.minor), done = own.filter(r => r.dim.verified).length;
   const b = room.bounds, count = k => survey.room.openings.filter(o => o.kind === k).length;
   const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
   const pairs = [
@@ -227,8 +227,10 @@ function roomTables(f, survey, room) {
   if (room.walls.length) table(f, [{ title: 'Wall', w: 8 }, { title: 'Length', w: 17 }, { title: 'Height', w: 17 }, { title: 'Doors, windows and openings (width x height)', w: 58 }],
     room.walls.map(w => ({ cells: [w.label, dimText(w.dims.width, w.length), dimText(w.followsCeiling ? survey.room.ceilingHeight : w.dims.height, w.height),
       w.openings.map(o => `${o.label}: ${dimText(o.dims.width)} x ${dimText(o.dims.height)}, ${dimText(o.dims.offset)} from left corner${o.sill > 0.02 ? `, sill ${dimText(o.dims.sill)}` : ''}`).join('\n') || '-'] })), 'Walls, seen from inside');
+  const chairs = survey.room.objects.filter(o => o.kind === 'chair').length;
   if (room.objects.length) table(f, [{ title: 'Item', w: 40 }, { title: 'Width', w: 20 }, { title: 'Depth', w: 20 }, { title: 'Height', w: 20 }],
-    survey.room.objects.map(o => ({ cells: [o.label, dimText(o.width), dimText(o.depth), dimText(o.height)] })), 'Furniture and equipment in the room data');
+    [...survey.room.objects.filter(o => o.kind !== 'chair').map(o => ({ cells: [o.label, dimText(o.width), dimText(o.depth), dimText(o.height)] })),
+      ...(chairs ? [{ cells: [`Chairs: ${chairs}`, '-', '-', '-'] }] : [])], 'Furniture and equipment in the room data');
   if (survey.room.measurements.length) table(f, [{ title: 'Measurement', w: 60 }, { title: 'Value', w: 40 }],
     survey.room.measurements.map(m => ({ cells: [m.label, dimText(m.value)] })), 'Other measurements');
   paragraph(f, 'The dimensioned plan, wall elevations and full schedule are in the separate drawing set.', { size: 8, color: SOFT });

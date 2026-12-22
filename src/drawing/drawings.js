@@ -236,7 +236,7 @@ function elevation(s, survey, room, w, x0, y0, m) {
 }
 
 function scheduleSheets(survey, room, size) {
-  const rows = listDimensions(survey, room), sheets = [], notes = room.warnings;
+  const rows = listDimensions(survey, room).filter(r => !r.minor), sheets = [], notes = room.warnings;
   const x = [M + 14, M + (size.w - 2 * M) * 0.36, M + (size.w - 2 * M) * 0.54, M + (size.w - 2 * M) * 0.69, M + (size.w - 2 * M) * 0.83];
   const bottom = size.h - M - STRIP - 12, W = size.w - 2 * M - 28;
   let s, y;

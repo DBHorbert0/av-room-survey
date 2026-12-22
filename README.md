@@ -42,10 +42,12 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - A picture taken from inside the app may not also be in the phone's photo library.
 - Photos are cut down to 1800 pixels on the long side, and the location stored in them is dropped.
 - One "measured on site" tick covers all the lengths of a site item.
-- The RoomTrace reader was checked against one real export (one rectangular room, no windows). Windows, several rooms and uneven ceilings are untested. RoomTrace's JSON has no furniture or displays. The Apple reader was checked against one public sample file only.
+- The RoomTrace reader was checked against one real export (one rectangular room, no windows). Windows, several rooms and uneven ceilings are untested. RoomTrace's JSON has no furniture or displays; its USDZ adds them (below). The Apple reader was checked against one public sample file only.
 - Short wall pieces (under 12") that run out of the room at a corner are left out of a RoomTrace import and listed in the notes.
 - Not confirmed on an iPhone or iPad. Tested in Chromium at phone and tablet sizes.
 - Curved walls are drawn straight. Door swing is not drawn, because scans do not give it.
 - Heights along a sloped or stepped wall top are drawn but not dimensioned.
 - Niches and soffits have no item type. Enter a niche as extra walls in a typed-in room, or record it under Other measurement.
 - Very short walls can have crowded dimension text on the plan. The schedule always lists every value.
+- A RoomTrace USDZ (`src/import/usdz.js`) adds furniture and displays to the room from the same scan's JSON. It cannot open a room on its own. Checked against one real export.
+- Scanned chairs are drawn and can be edited, but are not counted as dimensions or listed in the schedule.

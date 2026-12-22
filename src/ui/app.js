@@ -43,7 +43,7 @@ const report = () => reportSet(survey, id => !!photoStore.bytes(id));
 
 function draw() {
   drawn = drawingSet(survey, { paper });
-  const { room } = drawn, sheets = show === 'report' ? report().sheets : drawn.sheets, rows = listDimensions(survey, room), own = rows.filter(r => !r.follows);
+  const { room } = drawn, sheets = show === 'report' ? report().sheets : drawn.sheets, rows = listDimensions(survey, room), own = rows.filter(r => !r.follows && !r.minor);
   const done = own.filter(r => r.dim.verified).length;
   $('name').textContent = survey.info.roomName || 'Untitled room';
   $('count').textContent = `${done} of ${own.length} dimensions verified`;
@@ -186,14 +186,15 @@ function addItem(kind = 'door') {
 const photos = photoViews({ $, esc, dialog, actions, change, survey: () => survey, say });
 const items = siteItems({ $, esc, photos, dialog, lengthBoxes, readOr, actions, measured, change, survey: () => survey, room: () => drawn.room });
 
+const items_ = n => `${n} ${n === 1 ? 'item' : 'items'} of furniture or equipment`;
 async function openFiles(files) {
   if (!files.length) return;
   try {
-    const got = await openSurvey(await Promise.all(files.map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))));
+    const got = await openSurvey(await Promise.all(files.map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))), survey);
     const kept = !got.photos.size || await photoStore.put([...got.photos]);
     await photoStore.load(got.survey.photos.map(p => p.id));
     const lost = got.survey.photos.filter(p => !photoStore.bytes(p.id)).length;
-    change(got.survey, `Opened ${got.name}. Undo brings the last room back.${got.photos.size && got.survey.source.kind === 'import' ? ` Photos in the scan are under Site items.` : ''}${lost ? ` ${lost} photo${lost === 1 ? ' was' : 's were'} not in the file.` : ''}${kept ? '' : ' This device is not keeping its photos, so hold on to the file.'}`);
+    change(got.survey, `${got.onlyItems ? `${items_(got.added)} added from the 3D file. Undo takes ${got.added === 1 ? 'it' : 'them'} out.` : `Opened ${got.name}${got.added ? ` with ${items_(got.added)}` : ''}. Undo brings the last room back.`}${got.photos.size && got.survey.source.kind === 'import' ? ` Photos in the scan are under Site items.` : ''}${lost ? ` ${lost} photo${lost === 1 ? ' was' : 's were'} not in the file.` : ''}${kept ? '' : ' This device is not keeping its photos, so hold on to the file.'}`);
   } catch (e) {
     if (!e.outline) return say(e.message);
     dialog(`<h2>The app cannot read this layout yet</h2><p>Send this outline to Claude so a reader can be written. It lists field names and types only, not your measurements.</p>

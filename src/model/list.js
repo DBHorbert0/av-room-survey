@@ -1,9 +1,10 @@
 // Every editable dimension in reading order, for the on-screen list and the schedule.
+// `minor` rows (scanned chairs) can be edited, but are not counted or printed.
 import { valueOf } from './dimension.js';
 
 export function listDimensions(survey, resolved) {
   const { room } = survey, rows = [];
-  const add = (group, name, ref, dim, value = valueOf(dim), item, follows = false) => rows.push({ group, name, ref, dim, value, item, follows });
+  const add = (group, name, ref, dim, value = valueOf(dim), item, follows = false, minor = false) => rows.push({ group, name, ref, dim, value, item, follows, minor });
   add('Room', 'Ceiling height', 'room/ceilingHeight', room.ceilingHeight);
   for (const w of resolved.walls) {
     const g = `Wall ${w.label}`;
@@ -18,7 +19,7 @@ export function listDimensions(survey, resolved) {
   }
   for (const [i, o] of room.objects.entries()) {
     const item = { group: 'objects', id: o.id, name: o.label };
-    for (const f of ['width', 'depth', 'height']) add(`${o.label} (item ${i + 1})`, f[0].toUpperCase() + f.slice(1), `objects/${o.id}/${f}`, o[f], undefined, item);
+    for (const f of ['width', 'depth', 'height']) add(`${o.label} (item ${i + 1})`, f[0].toUpperCase() + f.slice(1), `objects/${o.id}/${f}`, o[f], undefined, item, false, o.kind === 'chair');
   }
   for (const x of room.measurements) add('Other measurements', x.label, `measurements/${x.id}/value`, x.value, undefined, { group: 'measurements', id: x.id, name: x.label });
   return rows;
