@@ -7,6 +7,7 @@ Static web app: no build step, no server code. Serve this folder over https and 
 | `src/model` | Room model, edits, corner solving, units. No interface code | itself |
 | `src/import` | One reader per scan format | model |
 | `src/drawing` | Sheets (plan, elevations, schedule) as a shape list, drawn to SVG and PDF | model |
+| `src/files` | A survey as files: JSON, or a zip of JSON plus photos | model, import |
 | `src/report` | The survey report (summary, key plan, site items, dimensions), as the same kind of shape list | model, drawing |
 | `src/sample` | The labeled sample room | model |
 | `src/ui` | Screen code, saving files | everything |
@@ -37,7 +38,9 @@ Static web app: no build step, no server code. Serve this folder over https and 
 
 ## Known limits
 - Site items show in the report only, not on the plan or elevation drawings.
-- No photos in the survey or the report yet.
+- Photos are kept in browser storage on the device, which Safari can clear. The saved survey file is the lasting copy.
+- A picture taken from inside the app may not also be in the phone's photo library.
+- Photos are cut down to 1800 pixels on the long side, and the location stored in them is dropped.
 - One "measured on site" tick covers all the lengths of a site item.
 - No real RoomTrace file has been read. The Apple reader was checked against one public sample file only.
 - Not confirmed on an iPhone or iPad. Tested in Chromium at phone and tablet sizes.

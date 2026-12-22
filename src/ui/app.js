@@ -1,6 +1,6 @@
 // Screen code only. All geometry and data rules live in ../model and ../drawing.
 import { sampleSurvey } from '../sample/sample-room.js';
-import { importJson } from '../import/index.js';
+import { packSurvey, openSurvey } from '../files/bundle.js';
 import { getDim, setDim, setInfo, addOpening, addObject, addMeasurement, removeItem, surveyFromSegments, findGap, fillGap, readSurvey } from '../model/survey.js';
 import { valueOf, statusOf } from '../model/dimension.js';
 import { formatFtIn, fromFtIn, toFtIn, parseNumber } from '../model/units.js';
@@ -9,6 +9,8 @@ import { drawingSet, dimText, STATUS } from '../drawing/drawings.js';
 import { toSvg, toPdf } from '../drawing/render.js';
 import { reportSet } from '../report/report.js';
 import { siteItems } from './site-items.js';
+import { photoViews } from './photos.js';
+import { photoStore } from './photo-store.js';
 import { saveFile } from './save-file.js';
 
 const $ = id => document.getElementById(id);
@@ -21,6 +23,9 @@ let survey, drawn, past = [], paper = store.get(PAPER) === 'tabloid' ? 'tabloid'
 
 function start(saved) {
   try { survey = readSurvey(saved ?? JSON.parse(store.get(KEY))); } catch { survey = sampleSurvey(); }
+  const ids = survey.photos.map(p => p.id);
+  if (ids.length) photoStore.load(ids).then(draw);
+  photoStore.tidy(ids);
   $('paper').value = paper;
   $('show').value = show;
   draw();
@@ -34,9 +39,11 @@ function change(next, message) {
   if (message) say(message);
 }
 
+const report = () => reportSet(survey, id => !!photoStore.bytes(id));
+
 function draw() {
   drawn = drawingSet(survey, { paper });
-  const { room } = drawn, sheets = show === 'report' ? reportSet(survey).sheets : drawn.sheets, rows = listDimensions(survey, room), own = rows.filter(r => !r.follows);
+  const { room } = drawn, sheets = show === 'report' ? report().sheets : drawn.sheets, rows = listDimensions(survey, room), own = rows.filter(r => !r.follows);
   const done = own.filter(r => r.dim.verified).length;
   $('name').textContent = survey.info.roomName || 'Untitled room';
   $('count').textContent = `${done} of ${own.length} dimensions verified`;
@@ -46,7 +53,7 @@ function draw() {
   $('undo').disabled = !past.length;
   $('paper').hidden = show === 'report'; // the report is always Letter
   $('sheets').classList.toggle('tall', show === 'report');
-  $('sheets').innerHTML = sheets.map(s => `<div class="sheet">${toSvg(s)}</div>`).join('');
+  $('sheets').innerHTML = sheets.map(s => `<div class="sheet">${toSvg(s, photoStore.url)}</div>`).join('');
 
   const gap = findGap(survey.room);
   $('checks').innerHTML = room.warnings.length || gap ? `<h2>Check on site</h2><ul>${room.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>`
@@ -176,13 +183,18 @@ function addItem(kind = 'door') {
   form.querySelector('#a-kind').onchange = e => addItem(e.target.value);
 }
 
-const items = siteItems({ $, esc, dialog, lengthBoxes, readOr, actions, measured, change, survey: () => survey, room: () => drawn.room });
+const photos = photoViews({ $, esc, dialog, actions, change, survey: () => survey, say });
+const items = siteItems({ $, esc, photos, dialog, lengthBoxes, readOr, actions, measured, change, survey: () => survey, room: () => drawn.room });
 
-async function openFile(file) {
-  if (!file) return;
-  let json;
-  try { json = JSON.parse(await file.text()); } catch { return say('That file is not JSON. Choose the JSON export from the scan app, or a survey file saved here.'); }
-  try { change(importJson(json, file.name), `Opened ${file.name}. Undo brings the last room back.`); } catch (e) {
+async function openFiles(files) {
+  if (!files.length) return;
+  try {
+    const got = await openSurvey(await Promise.all(files.map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))));
+    const kept = !got.photos.size || await photoStore.put([...got.photos]);
+    await photoStore.load(got.survey.photos.map(p => p.id));
+    const lost = got.survey.photos.filter(p => !photoStore.bytes(p.id)).length;
+    change(got.survey, `Opened ${got.name}. Undo brings the last room back.${lost ? ` ${lost} photo${lost === 1 ? ' was' : 's were'} not in the file.` : ''}${kept ? '' : ' This device is not keeping its photos, so hold on to the file.'}`);
+  } catch (e) {
     if (!e.outline) return say(e.message);
     dialog(`<h2>The app cannot read this layout yet</h2><p>Send this outline to Claude so a reader can be written. It lists field names and types only, not your measurements.</p>
       <textarea id="outline" rows="10" readonly>${esc(e.outline)}</textarea><div class="actions"><button type="button" id="o-copy">Copy outline</button><button class="main" data-close type="button">Close</button></div>`, () => {});
@@ -191,22 +203,25 @@ async function openFile(file) {
 }
 
 const fileName = (ext, what = 'survey') => `${(survey.info.roomName || 'room').replace(/[^\w -]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'room'}-${what}.${ext}`;
-async function save(ext, make, what) {
-  try { if (await saveFile(fileName(ext, what), make())) say(`${what === 'report' ? 'Report' : ext === 'pdf' ? 'PDF' : 'Survey file'} handed over for saving.`); } catch (e) { say(e.message); }
+async function save(ext, make, what, note = '') {
+  try { if (await saveFile(fileName(ext, what), make())) say(`${what === 'report' ? 'Report' : ext === 'pdf' ? 'PDF' : 'Survey file'} handed over for saving.${note}`); } catch (e) { say(e.message); }
 }
 
 // New inches replace the old fraction too, so 3 typed over 11 1/2 means 3, not 3 1/2.
 $('dialog').addEventListener('input', e => { if (/-in$/.test(e.target.id)) $(e.target.id.replace(/-in$/, '-fr')).value = '0'; });
-document.addEventListener('click', e => { const r = e.target.closest('[data-ref]'); if (!r) return; const ref = r.getAttribute('data-ref'); if (ref.startsWith('pins/')) items.edit(ref.slice(5)); else editDimension(ref); });
+document.addEventListener('click', e => { const r = e.target.closest('[data-ref]'); if (!r) return; const ref = r.getAttribute('data-ref'); if (ref.startsWith('pins/')) items.edit(ref.slice(5)); else if (ref.startsWith('photos/')) photos.edit(ref.slice(7)); else editDimension(ref); });
 function savePdf(sheets, title, what) {
   if (!window.jspdf) return say('The PDF part of the app has not loaded. Check your connection and reload once.');
-  save('pdf', () => toPdf(sheets(), window.jspdf.jsPDF, `${survey.info.roomName} ${title}`).output('blob'), what);
+  save('pdf', () => toPdf(sheets(), window.jspdf.jsPDF, `${survey.info.roomName} ${title}`, photoStore.bytes).output('blob'), what);
 }
 $('pdf').onclick = () => savePdf(() => drawn.sheets, 'survey');
-$('report').onclick = () => savePdf(() => reportSet(survey).sheets, 'survey report', 'report');
-$('json').onclick = () => save('json', () => new Blob([JSON.stringify(survey, null, 2)], { type: 'application/json' }));
+$('report').onclick = () => savePdf(() => report().sheets, 'survey report', 'report');
+$('json').onclick = () => {
+  const { ext, type, parts } = packSurvey(survey, photoStore.bytes), lost = survey.photos.filter(p => !photoStore.bytes(p.id)).length;
+  save(ext, () => new Blob(parts, { type }), undefined, lost ? ` ${lost} photo${lost === 1 ? ' is' : 's are'} not in it, because the picture is not on this device.` : '');
+};
 $('open').onclick = () => $('file').click();
-$('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+$('file').onchange = e => { openFiles([...e.target.files]); e.target.value = ''; };
 $('new').onclick = newRoom;
 $('add').onclick = () => addItem();
 $('info').onclick = editInfo;

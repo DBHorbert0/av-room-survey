@@ -1,6 +1,6 @@
 # Survey file, `avsurvey.survey` version 1
 
-One JSON file per room. Meters and radians. RoomPlan's frame: x right, y up, z toward the viewer, floor at y = 0. Plan points are `[x, z]`.
+One JSON file per room. With photos, the app saves a .zip holding `survey.json` and a `photos` folder; it opens that zip, a JSON file alone, or the unpacked files picked together. Meters and radians. RoomPlan's frame: x right, y up, z toward the viewer, floor at y = 0. Plan points are `[x, z]`.
 
 **Read final geometry from `resolveRoom(survey)` in `src/model/resolve.js`, not from this file.** The file holds what was scanned and typed. `resolveRoom` applies the entered values.
 
@@ -23,7 +23,7 @@ Value used: `override` if set, else `scanned`. The scanned number is never chang
 | `room.measurements[]` | id, label, `value` (Dimension) |
 | `pins[]` | Site items, below |
 | `noneFound[]` | Optional. Kinds of site item someone looked for and did not find |
-| `photos[]` | Reserved, empty. Photos are to be separate files named here |
+| `photos[]` | id, `pinId` (null: the room in general), caption, width and height in pixels, takenAt. The picture is the separate file `photos/<id>.jpg` |
 
 **Wall:** id, label (A, B, C clockwise), `position` (center `[x,y,z]`), `axis` (unit `[x,z]`, left to right **seen from inside**), Dimensions `width` (length) and `height`, `thickness` (drawing only), confidence, curved, `topProfile` (outline of an uneven wall as `[from left corner, up from base]`, or null), `assumed` (added to close a gap). A wall `height` with both values null follows the ceiling.
 

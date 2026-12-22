@@ -6,15 +6,16 @@ import { dimText } from '../drawing/drawings.js';
 
 /** ui holds the shared screen helpers from app.js. survey() and room() return the current ones. */
 export function siteItems(ui) {
-  const { $, esc, dialog, lengthBoxes, readOr, actions, measured, change, survey, room } = ui;
+  const { $, esc, photos, dialog, lengthBoxes, readOr, actions, measured, change, survey, room } = ui;
 
   function draw(box) {
     const s = survey(), pins = resolvePins(s, room());
-    box.innerHTML = `<p>Record what you find on site. It goes in the survey report.</p>${Object.entries(PIN_KINDS).map(([kind, { name }]) => {
+    box.innerHTML = `<p>Record what you find on site. It goes in the survey report.</p><h3>Room photos</h3>${photos.strip('', 'the room')}${Object.entries(PIN_KINDS).map(([kind, { name }]) => {
       const st = kindStatus(s, kind);
-      return `<h3>${esc(name)}</h3>${pins.filter(p => p.kind === kind).map(p => `<button class="pin" data-ref="pins/${esc(p.id)}"><b>${esc(p.label)}</b><span>${esc(pinLocation(p, dimText))}${p.details ? `<br><small>${esc(p.details)}</small>` : ''}${p.problem ? `<br><small class="danger">${esc(p.problem)}</small>` : ''}</span>${p.followUp ? '<i class="danger">Follow up</i>' : ''}</button>`).join('')}
-        <div class="tools small"><button data-add="${kind}">Add<span class="sr"> ${esc(name.toLowerCase())}</span></button>${st === 'recorded' ? '' : `<label class="tick"><input type="checkbox" data-none="${kind}"${st === 'none' ? ' checked' : ''}> Looked, none found</label>`}</div>`;
+      return `<h3>${esc(name)}</h3>${pins.filter(p => p.kind === kind).map(p => `<button class="pin" data-ref="pins/${esc(p.id)}"><b>${esc(p.label)}</b><span>${esc(pinLocation(p, dimText))}${p.details ? `<br><small>${esc(p.details)}</small>` : ''}${p.problem ? `<br><small class="danger">${esc(p.problem)}</small>` : ''}</span>${p.followUp ? '<i class="danger">Follow up</i>' : ''}</button>${photos.strip(p.id, p.label)}`).join('')}
+        <div class="tools small"><button data-add="${kind}">Add ${esc(name.toLowerCase())}</button>${st === 'recorded' ? '' : `<label class="tick"><input type="checkbox" data-none="${kind}"${st === 'none' ? ' checked' : ''}> Looked, none found</label>`}</div>`;
     }).join('')}`;
+    photos.wire(box);
     box.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => edit(null, { kind: b.dataset.add }); });
     box.querySelectorAll('[data-none]').forEach(b => { b.onchange = () => change(setNoneFound(survey(), b.dataset.none, b.checked)); });
   }

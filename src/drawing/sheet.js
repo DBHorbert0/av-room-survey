@@ -23,6 +23,8 @@ export class Sheet {
   poly(pts, o = {}) { this.items.push({ t: 'poly', pts, close: true, stroke: INK, w: 0.5, ...o }); }
   rect(x, y, w, h, o) { this.poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], o); }
   circle(x, y, r, o = {}) { this.items.push({ t: 'circle', x, y, r, stroke: INK, w: 0.5, ...o }); }
+  /** photo is an id; the renderers are handed a function that finds its picture. */
+  image(x, y, w, h, photo, o = {}) { this.items.push({ t: 'image', x, y, w, h, photo, ...o }); }
   /** x, y is the middle of the text's height. angle in degrees, clockwise. halo clears the paper behind. */
   text(x, y, s, o = {}) {
     s = plain(s);

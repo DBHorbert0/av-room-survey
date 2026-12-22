@@ -30,7 +30,10 @@ function nextLabel(pins, kind) {
   return prefix + (Math.max(0, ...pins.filter(p => p.kind === kind).map(p => +p.label.slice(prefix.length) || 0)) + 1);
 }
 
-export const removePin = (survey, id) => edit(survey, s => { s.pins = s.pins.filter(p => p.id !== id); });
+export const removePin = (survey, id) => edit(survey, s => {
+  s.pins = s.pins.filter(p => p.id !== id);
+  for (const p of s.photos) if (p.pinId === id) p.pinId = null; // its photos stay, as photos of the room
+});
 
 /** Records that someone looked for this kind and there was none, which is not the same as not looking. */
 export const setNoneFound = (survey, kind, on) => edit(survey, s => {

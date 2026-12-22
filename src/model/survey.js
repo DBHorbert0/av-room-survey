@@ -72,7 +72,7 @@ export function buildSurvey({ walls, openings = [], objects = [], source, info =
       openings: [], objects: [], measurements: [],
     },
     pins: [], // site items, see pins.js
-    photos: [], // reserved for a later slice
+    photos: [], // see photos.js; the pictures are separate files
   };
   labelWalls(survey.room);
 
@@ -333,6 +333,12 @@ export function readSurvey(data) {
     if (!Object.hasOwn(PIN_KINDS, p.kind) || !Object.hasOwn(PIN_PLACES, p.place)) bad('site item kind');
     if (p.wallId != null && !r.walls.some(w => w.id === p.wallId)) bad('site item wall');
     for (const n of ['along', 'away', 'height']) if (!dimOk(p[n])) bad(`site item ${n}`);
+  }
+  if (!Array.isArray(data.photos)) bad('no photo list');
+  for (const p of data.photos) {
+    // The id is also the file name, so keep it to plain characters.
+    if (typeof p?.id !== 'string' || !/^[\w-]{1,80}$/.test(p.id) || typeof p.caption !== 'string' || !(p.width > 0 && p.height > 0)) bad('photo');
+    if (p.pinId != null && !data.pins.some(x => x.id === p.pinId)) bad('photo item');
   }
   if (data.noneFound != null && !Array.isArray(data.noneFound)) bad('site item list');
   return data;

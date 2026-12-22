@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AV room survey</title>
-<meta name="claude:search" content="A site survey tool for AV designers. It turns a room scan or hand measurements into a floor plan, wall elevations and a dimension schedule in feet and inches. Tap any dimension to correct it and mark it verified, record site items such as power, data and glare, then save the drawings, a survey report or a survey file. White drawing sheets under a tape-measure yellow header.">
+<meta name="claude:search" content="A site survey tool for AV designers. It turns a room scan or hand measurements into a floor plan, wall elevations and a dimension schedule in feet and inches. Tap any dimension to correct it and mark it verified, record site items such as power, data and glare with photos, then save the drawings, a survey report or a survey file. White drawing sheets under a tape-measure yellow header.">
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><meta name="theme-color" content="#ffd21f">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#e7e6e2,#1d1d1b);--card:light-dark(#fff,#2a2a27);--ink:light-dark(#16181a,#f3f2ee);--soft:light-dark(#5b5f63,#b4b2aa);--line:light-dark(#d5d3cc,#45443f);--ok:light-dark(#0b6b4f,#63d3ac);--bad:light-dark(#b3261b,#ff9a8f);--y:#ffd21f}
@@ -30,7 +30,10 @@ aside h3{font-size:16px;margin:20px 0 4px}h2{font-size:20px;line-height:1.2;marg
 .row{display:grid;grid-template-columns:minmax(0,1fr) auto 68px;gap:10px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px 10px}
 .row b{font-variant-numeric:tabular-nums;white-space:nowrap}.row i{font-style:normal;font-size:14px;color:var(--soft)}.row .verified{color:var(--ok);font-weight:650}.row .missing{color:var(--bad)}
 .pin{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:start;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px}.pin span,.pin small{overflow-wrap:anywhere}.pin small{font-size:14px;color:var(--soft)}.pin i{font-style:normal;font-size:14px;font-weight:650}small.danger{color:var(--bad)}
-.tools.small{margin:8px 0 0;align-items:center;gap:8px 16px}.small .tick{margin:0;min-height:44px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.photos{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0}.thumb{width:72px;height:72px;padding:0;overflow:hidden;font-size:13px;color:var(--soft)}.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.addphoto{position:relative;display:grid;place-items:center;min-height:44px;padding:8px 12px;border:1px dashed var(--soft);border-radius:8px;align-self:center;cursor:pointer}.addphoto input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.addphoto:focus-within{outline:3px solid #1a6dd6;outline-offset:2px}
+.full{display:block;max-width:100%;max-height:50dvh;margin:0 auto 12px;border-radius:8px}
+.tools.small{margin:8px 0 0;align-items:center;gap:8px 16px}.small .tick{margin:0;min-height:44px}
 #checks:not(:empty){background:var(--card);padding:14px 16px;border-radius:8px;margin-bottom:12px}#checks h2{color:var(--bad)}#checks ul{margin:0 0 8px;padding-left:20px}
 dialog{border:0;border-radius:14px;background:var(--bg);color:var(--ink);padding:20px;width:min(480px,calc(100vw - 24px));max-height:88dvh;overflow:auto}dialog::backdrop{background:#0008}
 dialog p{margin:0 0 12px;color:var(--soft)}.field{display:block;margin:0 0 12px}.field input,.field select,textarea{display:block;width:100%;margin-top:4px}
@@ -52,6 +55,6 @@ dialog p{margin:0 0 12px;color:var(--soft)}.field{display:block;margin:0 0 12px}
 <nav aria-label="View"><button data-view="draw" aria-pressed="true">Drawings</button><button data-view="dims" aria-pressed="false">Dimensions</button><button data-view="items" aria-pressed="false">Site items</button></nav>
 <main><section><div class="tools"><select id="show" aria-label="Pages to show"><option value="drawings">Drawings</option><option value="report">Report</option></select><select id="paper" aria-label="Paper size"><option value="letter">Letter</option><option value="tabloid">Tabloid 11 x 17</option></select><button id="zoom">Zoom in</button><button id="loadsample">Load sample room</button></div><div id="sheets"></div></section>
 <aside><div class="tabs" role="group" aria-label="Side list"><button data-view="dims" aria-pressed="true">Dimensions</button><button data-view="items" aria-pressed="false">Site items</button></div><div class="tools"><button id="add">Add item</button><button id="info">Room details</button><button id="undo">Undo</button></div><div id="dims"><div id="checks"></div><p>Tap a dimension here or on a drawing to correct or verify it.</p><div id="list"></div></div><div id="items"></div></aside></main>
-<input type="file" id="file" hidden><dialog id="dialog"></dialog><div id="toast" role="status" hidden></div>
+<input type="file" id="file" multiple hidden><dialog id="dialog"></dialog><div id="toast" role="status" hidden></div>
 <script src="vendor/jspdf.umd.min.js" defer></script><script type="module" src="src/ui/app.js"></script>
 </body></html>

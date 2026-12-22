@@ -7,15 +7,18 @@ import { statusOf } from '../model/dimension.js';
 import { resolveRoom } from '../model/resolve.js';
 import { listDimensions } from '../model/list.js';
 import { PIN_KINDS } from '../model/pin-kinds.js';
+import { numberPhotos } from '../model/photos.js';
 import { resolvePins, pinLocation, kindStatus } from '../model/pins.js';
 
 const SIZE = { w: 612, h: 792 }, M = 44, W = SIZE.w - 2 * M, TOP = M + 10, BOTTOM = SIZE.h - M - 22, SOFT = '#5b6065';
 
-export function reportSet(survey) {
-  const room = resolveRoom(survey), pins = resolvePins(survey, room), f = flow();
-  summary(f, survey, room, pins);
+/** hasPhoto(id) says whether a photo's picture is on this device. */
+export function reportSet(survey, hasPhoto = () => false) {
+  const room = resolveRoom(survey), pins = resolvePins(survey, room), photos = numberPhotos(survey, room), f = flow();
+  summary(f, survey, room, pins, photos.filter(p => !hasPhoto(p.id)).length);
   if (room.walls.length) keyPlan(f, room, pins);
-  itemTables(f, survey, pins);
+  itemTables(f, survey, pins, photos);
+  photoPages(f, photos, hasPhoto);
   roomTables(f, survey, room);
   f.sheets.forEach((s, i) => footer(s, survey, i + 1, f.sheets.length));
   return { sheets: f.sheets, room, pins };
@@ -88,7 +91,7 @@ function footer(s, survey, n, total) {
 }
 
 // ---- Sections ----
-function summary(f, survey, room, pins) {
+function summary(f, survey, room, pins, lost) {
   const { info, source } = survey, s = f.s;
   s.text(M, f.y + 8, 'Site survey report', left({ size: 11, color: SOFT }));
   f.y += 22;
@@ -128,6 +131,7 @@ function summary(f, survey, room, pins) {
   if (open.length) checks.unshift(`Not recorded in this survey: ${open.join(', ')}.`);
   const missing = own.filter(r => statusOf(r.dim) === 'missing').length;
   if (missing) checks.push(`${many(missing, 'dimension')} missing.`);
+  if (lost) checks.push(`${many(lost, 'photo')} not included, because the picture ${lost === 1 ? 'file was' : 'files were'} not on the device that made this report.`);
   if (checks.length) { heading(f, 'Gaps and checks'); bullets(f, checks); }
   if (info.notes) { heading(f, 'Notes'); String(info.notes).split(/\n+/).forEach(n => paragraph(f, n)); }
 }
@@ -178,7 +182,7 @@ function keyPlan(f, room, pins) {
   paragraph(f, `Not to scale. Wall letters match the drawings. Tags in red need follow-up.${off.length ? ` Not placed on this plan: ${off.map(p => p.label).join(', ')}.` : ''}`, { size: 8, color: SOFT });
 }
 
-function itemTables(f, survey, pins) {
+function itemTables(f, survey, pins, photos) {
   heading(f, 'Site items', 70);
   const cols = [{ title: 'Item', w: 8 }, { title: 'Where', w: 33 }, { title: 'Height', w: 14 }, { title: 'Details', w: 45 }];
   const none = [], unchecked = [];
@@ -186,10 +190,35 @@ function itemTables(f, survey, pins) {
     const mine = pins.filter(p => p.kind === kind);
     if (!mine.length) { (kindStatus(survey, kind) === 'none' ? none : unchecked).push(name.toLowerCase()); continue; }
     const up = p => (statusOf(p.height) !== 'missing' ? dimText(p.height) : p.place === 'floor' ? 'Floor' : p.place === 'ceiling' ? 'Ceiling' : 'Not measured');
-    table(f, cols, mine.map(p => ({ cells: [p.label, pinLocation(p, dimText), up(p), (p.details || '-') + (p.followUp ? '\nNeeds follow-up.' : '')], ref: `pins/${p.id}`, flag: p.followUp })), name);
+    table(f, cols, mine.map(p => ({ cells: [p.label, pinLocation(p, dimText), up(p), (p.details || '-') + (p.followUp ? '\nNeeds follow-up.' : '') + seePhotos(photos.filter(x => x.pinId === p.id))], ref: `pins/${p.id}`, flag: p.followUp })), name);
   }
   if (none.length) paragraph(f, `Looked for, none found: ${none.join(', ')}.`);
   if (unchecked.length) paragraph(f, `Not recorded: ${unchecked.join(', ')}.`);
+}
+
+const seePhotos = list => (list.length ? `\nPhoto${list.length > 1 ? 's' : ''} ${list.map(p => p.n).join(', ')}.` : '');
+
+/** Two photos across, each at its own shape inside an equal box, with its number and caption below. */
+function photoPages(f, photos, hasPhoto) {
+  if (!photos.length) return;
+  const gap = 16, bw = (W - gap) / 2, bh = 196, size = 8.5;
+  const lines = p => wrap([`Photo ${p.n}.`, p.pin ? `${p.pin.label} ${PIN_KINDS[p.pin.kind].name}${p.caption ? ':' : '.'}` : '', p.caption].filter(Boolean).join(' '), size, bw).slice(0, 8);
+  heading(f, 'Photos', bh + 40);
+  for (let i = 0; i < photos.length; i += 2) {
+    const pair = photos.slice(i, i + 2), text = pair.map(lines), tall = p => Math.min(bh, bw * p.height / p.width);
+    const h = Math.max(...pair.map(tall)), all = h + 8 + Math.max(...text.map(t => t.length)) * 11 + 10;
+    f.need(all);
+    pair.forEach((p, j) => {
+      const x = M + j * (bw + gap), k = Math.min(bw / p.width, bh / p.height), w = p.width * k, ph = p.height * k;
+      if (hasPhoto(p.id)) f.s.image(x, f.y + h - ph, w, ph, p.id, { ref: `photos/${p.id}` });
+      else {
+        f.s.rect(x, f.y + h - ph, w, ph, { stroke: GREY, dash: [3, 2], fill: null });
+        f.s.text(x + w / 2, f.y + h - ph / 2, 'Photo file missing', { size: 8, color: SOFT, ref: `photos/${p.id}` });
+      }
+      text[j].forEach((l, n) => f.s.text(x, f.y + h + 11 + n * 11, l, left({ size })));
+    });
+    f.y += all;
+  }
 }
 
 function roomTables(f, survey, room) {

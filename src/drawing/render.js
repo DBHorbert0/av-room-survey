@@ -14,7 +14,8 @@ function checkPoints(it) {
 // Text with a check mark shifts left so the pair stays centered.
 const shift = it => (it.check && it.anchor === 'middle' ? -it.size * 0.45 : 0);
 
-export function toSvg(sheet) {
+/** photoUrl(id) -> address of a photo's picture, for sheets that show photos. */
+export function toSvg(sheet, photoUrl) {
   const pen = i => `stroke="${i.stroke ?? 'none'}" stroke-width="${i.w}"${i.dash ? ` stroke-dasharray="${i.dash.join(' ')}"` : ''}`;
   const pts = p => p.map(q => `${n(q[0])},${n(q[1])}`).join(' ');
   const hits = [];
@@ -22,6 +23,10 @@ export function toSvg(sheet) {
     if (i.t === 'line') return `<line x1="${n(i.x1)}" y1="${n(i.y1)}" x2="${n(i.x2)}" y2="${n(i.y2)}" ${pen(i)}/>`;
     if (i.t === 'poly') return `<polygon points="${pts(i.pts)}" fill="${i.fill ?? 'none'}" ${pen(i)}/>`;
     if (i.t === 'circle') return `<circle cx="${n(i.x)}" cy="${n(i.y)}" r="${i.r}" fill="${i.fill ?? 'none'}" ${pen(i)}/>`;
+    if (i.t === 'image') {
+      if (i.ref) hits.push(`<rect data-ref="${esc(i.ref)}" x="${n(i.x)}" y="${n(i.y)}" width="${n(i.w)}" height="${n(i.h)}" fill="transparent"/>`);
+      return `<image href="${esc(photoUrl(i.photo))}" x="${n(i.x)}" y="${n(i.y)}" width="${n(i.w)}" height="${n(i.h)}"/>`;
+    }
     const turn = `rotate(${n(i.angle)} ${n(i.x)} ${n(i.y)})`;
     if (i.ref) {
       const w = textWidth(i.s, i.size, i.bold) + 16, x = i.anchor === 'middle' ? i.x - w / 2 : i.x - 8;
@@ -33,8 +38,8 @@ export function toSvg(sheet) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${sheet.w} ${sheet.h}" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="${esc(sheet.title)}"><rect width="100%" height="100%" fill="#fff"/>${body}${hits.join('')}</svg>`;
 }
 
-/** jsPDF is passed in so this file has no page or library dependency. Returns the document. */
-export function toPdf(sheets, jsPDF, title) {
+/** jsPDF is passed in so this file has no page or library dependency. photoBytes(id) -> JPEG bytes. Returns the document. */
+export function toPdf(sheets, jsPDF, title, photoBytes) {
   const page = s => ({ unit: 'pt', format: [s.w, s.h], orientation: s.w > s.h ? 'landscape' : 'portrait' });
   const doc = new jsPDF({ ...page(sheets[0]), compress: true });
   doc.setProperties({ title });
@@ -48,6 +53,7 @@ export function toPdf(sheets, jsPDF, title) {
         if (i.check) { doc.setDrawColor(GREEN).setLineWidth(1.3).setLineDashPattern([], 0); path(doc, checkPoints(i), false, 'S'); }
         continue;
       }
+      if (i.t === 'image') { doc.addImage(photoBytes(i.photo), 'JPEG', i.x, i.y, i.w, i.h, i.photo, 'NONE'); continue; }
       const style = (i.fill ? 'F' : '') + (i.stroke ? 'D' : '');
       if (!style) continue;
       if (i.stroke) doc.setDrawColor(i.stroke).setLineWidth(i.w).setLineDashPattern(i.dash ?? [], 0);
