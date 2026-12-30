@@ -109,7 +109,7 @@ test('every calculator gives words for the sample room and prints in the report 
     s = setInReport(s, kind, true);
   }
   assert.ok(words(s).includes('AV calculations')); assert.ok(words(s).some(t => /Design-intent/.test(t)));
-  assert.deepEqual(setInReport(s, 'table', false).calcs.report, ['display', 'speakers', 'arrays']);
+  assert.deepEqual(setInReport(s, 'table', false).calcs.report, ['display', 'speakers', 'arrays', 'camera']);
 });
 test('settings survive saving, and damaged ones are refused', () => {
   let s = box(20, 14); s = setCalc(setArea(s, resolveRoom(s), [[1, 1], [2, 1], [2, 2]]), 'display', { method: 'desktop', wallId: 'gone' });

@@ -3,6 +3,7 @@
 import { CALC_INPUTS } from '../model/calc-inputs.js';
 import { insideWalls, sub, len } from '../model/geometry.js';
 import { sizeDisplay, checkSeats, METHODS } from './display.js';
+import { viewArea } from './camera.js';
 import { tableMics } from './microphones.js';
 import { sampleArea, speakersInArea, arraysInArea } from './area.js';
 
@@ -85,6 +86,22 @@ const RUN = {
       seats: out.area.drawn ? checkSeats({ seats, imageWidth: size.chosen.width, closest: size.closestViewer }) : null,
       others: Object.keys(METHODS).map(mode => { const r = sizeDisplay({ mode, ...base }); return { mode, name: METHODS[mode].name, diagonal: r.minimum.diagonal, classIn: r.classIn }; }),
     };
+  },
+  camera(survey, room, v, fill, out) {
+    const d = runCalc(survey, room, 'display').result, given = room.walls.find(w => w.id === v.wallId), same = d && (!given || given === d.wall);
+    const spot = same ? { wall: d.wall, along: (d.center[0] - d.wall.a[0]) * d.wall.u[0] + (d.center[1] - d.wall.a[1]) * d.wall.u[1], why: 'in line with the display' } : displaySpot(survey, room, given?.id);
+    fill('wallId', spot.wall.id, spot.why); fill('along', spot.along, spot.why);
+    const top = same ? runCalc(survey, room, 'display').values.imageBottom + d.chosen.height + 0.1 : 6 * 0.3048;
+    fill('height', Math.min(top, room.ceilingHeight - 0.1), same ? 'just above the display size result' : 'a guess, 6 ft');
+    const w = spot.wall, c = [w.a[0] + w.u[0] * v.along, w.a[1] + w.u[1] * v.along];
+    const local = p => { const q = sub(p, c); return { p, side: q[0] * w.u[0] + q[1] * w.u[1], out: -(q[0] * w.out[0] + q[1] * w.out[1]) }; };
+    const seats = out.area.points.map(local), mean = k => out.area.grid.reduce((s, p) => s + p[k], 0) / out.area.grid.length, mid = local([mean(0), mean(1)]);
+    const pan = v.pan === 'auto' ? Math.atan2(mid.side, mid.out) * 180 / Math.PI : v.pan;
+    const r = viewArea({ seats, height: v.height, headTop: v.headTop, low: v.low, hfov: v.hfov, pan, tilt: v.tilt, pixels: v.pixels });
+    const warnings = [];
+    if (v.hfov > 100) warnings.push('Very wide lenses distort. Check the edge seats against the maker\'s own coverage drawing.');
+    if (v.height > room.ceilingHeight) warnings.push('The camera is above the ceiling.');
+    return { ...r, pan, warnings, wall: w, center: c, drawn: out.area.drawn };
   },
   speakers(survey, room, v, fill, out) {
     fill('speakerHeight', room.ceilingHeight, 'the ceiling height');

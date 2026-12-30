@@ -44,7 +44,7 @@ id, `kind` (see `pin-kinds.js`), label (tag such as P1, never reused while a hig
 Read positions from `resolvePins(survey, resolvedRoom)` in `pins.js`: point = `a + u * along - out * away`, so a pin moves with corrected walls.
 
 ## Calculator settings
-`calcs.area`: the listening area as `[x, z]` points, stored against the walls as scanned. Read it from `resolveRoom().listeningArea`, which moves it with corrected walls. `calcs.display`, `speakers`, `arrays`, `table`: only the inputs someone changed, named and checked in `src/model/calc-inputs.js`. `calcs.report`: the calculators to print. Results are not stored; get them from `runCalc(survey, room, kind)`.
+`calcs.area`: the listening area as `[x, z]` points, stored against the walls as scanned. Read it from `resolveRoom().listeningArea`, which moves it with corrected walls. `calcs.display`, `speakers`, `arrays`, `table`, `camera`: only the inputs someone changed, named and checked in `src/model/calc-inputs.js`. `calcs.report`: the calculators to print. Results are not stored; get them from `runCalc(survey, room, kind)`.
 
 ## Adding a scan format
 A reader is `{ name, find(json), read(part) }` in `src/import`. `read` returns plain meters (see the comment on `buildSurvey`). Openings need a center. `buildSurvey` handles rotation, left-to-right order, lettering and floor level.

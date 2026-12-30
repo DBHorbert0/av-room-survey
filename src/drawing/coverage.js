@@ -1,5 +1,5 @@
 // A small plan with one calculator's result on it, for the screen and the report. No interface code.
-import { Sheet, INK, GREY, LIGHT, WHITE } from './sheet.js';
+import { Sheet, INK, GREY, LIGHT, RED, WHITE } from './sheet.js';
 
 const BLUE = '#1a5fb4', WASH = '#fff3b8';
 
@@ -27,6 +27,17 @@ export function drawCoverage(s, box, room, calc) {
     s.poly([a, e, at(w.length, T), at(0, T)], { fill: '#3a3e42', stroke: '#3a3e42', w: 0.5 });
     for (const o of w.openings) s.poly([at(o.x0, 0), at(o.x1, 0), at(o.x1, T), at(o.x0, T)], { fill: WHITE, stroke: INK, w: 0.4 });
     s.text(...at(w.length / 2, T + 7), w.label, { size: 7.5, bold: true });
+  }
+  if (calc?.kind === 'camera' && r) {
+    const w = r.wall, far = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ), step = Math.ceil(r.missed.length / 250), box2 = [box.x, box.y, box.x + box.w, box.y + box.h];
+    r.missed.forEach((m, i) => { if (i % step === 0) s.circle(...P(m.p), 1.1, { fill: RED, stroke: null }); });
+    const c = P(r.center);
+    for (const e of [-1, 1]) { // the edges of the picture, cut off at the frame of the plan
+      const a = (r.pan + e * calc.values.hfov / 2) * Math.PI / 180, d = [0, 1].map(i => w.u[i] * Math.sin(a) - w.out[i] * Math.cos(a));
+      const t = Math.min(far * k, ...[0, 1].map(i => (Math.abs(d[i]) < 1e-9 ? Infinity : (box2[d[i] > 0 ? i + 2 : i] - c[i]) / d[i])));
+      s.line(...c, c[0] + d[0] * t, c[1] + d[1] * t, { stroke: BLUE, w: 1 });
+    }
+    s.circle(...c, 4, { fill: BLUE, stroke: null });
   }
   if (calc?.kind === 'display' && r) {
     const w = r.wall, half = r.chosen.width / 2, at = (x, t) => P([r.center[0] + w.u[0] * x - w.out[0] * t, r.center[1] + w.u[1] * x - w.out[1] * t]);

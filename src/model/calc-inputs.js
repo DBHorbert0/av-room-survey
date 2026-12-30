@@ -1,4 +1,5 @@
 // The inputs each calculator takes: how they are asked for, checked and defaulted. No interface code.
+// advanced: shown under Advanced in the form.
 // auto: used when empty, read from the survey. default: a starting value, in meters for lengths.
 const FT = 0.3048;
 const area = { key: 'whole', type: 'choice', label: 'Area to use', options: [[false, 'The area drawn on the plan'], [true, 'The whole room']], default: false };
@@ -38,6 +39,18 @@ export const CALC_INPUTS = {
     { key: 'tableWidth', type: 'length', label: 'Table width', auto: true },
     { key: 'pickupRadius', type: 'length', label: 'Pickup radius, microphone to talker', default: 1.5 },
     { key: 'seatSetback', type: 'length', label: 'Table edge to talker', default: 1 * FT },
+  ],
+  camera: [
+    { key: 'hfov', type: 'choice', label: 'Horizontal field of view', default: 80, options: Array.from({ length: 23 }, (_, i) => [30 + i * 5, `${30 + i * 5} degrees`]) },
+    { key: 'pixels', type: 'choice', label: 'Picture sent to the far end', default: 1920, options: [[1280, '720p'], [1920, '1080p'], [3840, '4K']] },
+    area,
+    { key: 'wallId', type: 'wall', label: 'Camera wall', auto: true },
+    { key: 'along', type: 'length', label: 'Left corner of that wall to the camera', auto: true },
+    { key: 'height', type: 'length', label: 'Lens height above floor', auto: true, advanced: true },
+    { key: 'tilt', type: 'choice', label: 'Tilt', default: 'auto', advanced: true, options: [['auto', 'Best tilt, worked out for me'], ...Array.from({ length: 23 }, (_, i) => 10 - i * 2.5).map(t => [t, t ? `${Math.abs(t)} degrees ${t > 0 ? 'up' : 'down'}` : 'Level'])] },
+    { key: 'pan', type: 'choice', label: 'Aim', default: 0, advanced: true, options: [['auto', 'At the middle of the area'], [0, 'Straight out from the wall'], ...[10, 20, 30, 40, 50, 60].flatMap(p => [[-p, `${p} degrees toward the left corner`], [p, `${p} degrees toward the right corner`]])] },
+    { key: 'headTop', type: 'length', label: 'Highest point to show, top of head', default: 4.75 * FT, advanced: true },
+    { key: 'low', type: 'length', label: 'Lowest point to show, table top', default: 2.5 * FT, advanced: true },
   ],
 };
 

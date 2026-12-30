@@ -35,6 +35,7 @@ export function calcViews(ui) {
   function inputs(kind, draft) {
     const s = survey(), own = draft ?? s.calcs?.[kind] ?? {}, c = runCalc(draft ? setCalc(s, kind, draft) : s, room(), kind), v = c.values;
     const shown = CALC_INPUTS[kind].filter(i => !i.when || i.when(v));
+    const more = shown.filter(i => i.advanced);
     const hint = i => (i.auto ? (own[i.key] == null ? (c.why[i.key] ? `From the survey: ${c.why[i.key]}.` : 'Not in the survey.') : 'Entered by you. Empty it to use the survey.') : '');
     const field = i => {
       const id = `k-${i.key}`;
@@ -51,14 +52,14 @@ export function calcViews(ui) {
         if (i.type === 'wall') next[i.key] = $(id).value || null;
         else if (i.type === 'choice') { const x = i.options[+$(id).value][0]; next[i.key] = x === i.default ? null : x; }
         else {
-          const m = readOr(id, i.label.toLowerCase(), { zero: ['imageBottom', 'seatSetback', 'along'].includes(i.key), blank: null });
+          const m = readOr(id, i.label.toLowerCase(), { zero: ['imageBottom', 'seatSetback', 'along', 'low'].includes(i.key), blank: null });
           // A box left as it was shown stays tied to the survey or the default.
           next[i.key] = m == null || (own[i.key] == null && was[i.key] != null && Math.abs(m - was[i.key]) < 0.0017) ? null : m;
         }
       }
       return next;
     };
-    dialog(`<h2>${esc(calcText({ kind, error: 'x' }).title)}</h2>${shown.map(field).join('')}<button type="button" id="k-reset">Reset to defaults</button>${actions()}`,
+    dialog(`<h2>${esc(calcText({ kind, error: 'x' }).title)}</h2>${shown.filter(i => !i.advanced).map(field).join('')}${more.length ? `<details${more.some(i => own[i.key] != null) ? ' open' : ''}><summary>Advanced</summary>${more.map(field).join('')}</details>` : ''}<button type="button" id="k-reset">Reset to defaults</button>${actions()}`,
       () => change(setCalc(survey(), kind, read())));
     $('k-reset').onclick = () => inputs(kind, Object.fromEntries(CALC_INPUTS[kind].map(i => [i.key, null])));
     const again = part => { try { inputs(kind, { ...read(), ...part }); } catch (x) { $('error').textContent = x.message; } };

@@ -5,7 +5,7 @@ Static web app: no build step, no server code. Serve this folder over https and 
 | Folder | Holds | May import |
 |---|---|---|
 | `src/model` | Room model, edits, corner solving, units. No interface code | itself |
-| `src/calculators` | Display, speaker and microphone math, layouts for an area of any shape (`area.js`), inputs filled from the survey (`survey-calcs.js`), result wording. No interface code. Each file lists its sources | model |
+| `src/calculators` | Display, speaker, microphone and camera math, layouts for an area of any shape (`area.js`), inputs filled from the survey (`survey-calcs.js`), result wording. No interface code. Each file lists its sources | model |
 | `src/import` | One reader per scan format | model |
 | `src/drawing` | Sheets (plan, elevations, schedule) as a shape list, drawn to SVG and PDF | model |
 | `src/files` | A survey as files: JSON, or a zip of JSON plus photos | model, import |
@@ -45,7 +45,7 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - One survey file holds one room.
 
 ## Known limits
-- Calculators: the camera is not in the app yet. One listening area per survey. The image is 16:9, and view over the heads in front is not checked. The 2016 DISCAS examples were checked, not the 2026 edition. The desktop rule comes from a projector maker, and the 30 degree view from a guideline SMPTE withdrew.
+- Calculators: the camera view ignores lens distortion and people blocking each other. One listening area per survey. The image is 16:9, and view over the heads in front is not checked. The 2016 DISCAS examples were checked, not the 2026 edition. The desktop rule comes from a projector maker, and the 30 degree view from a guideline SMPTE withdrew.
 - Speaker and microphone layouts are geometry, not acoustic prediction, and do not avoid lights, ducts or tiles.
 - Site items show in the report only, not on the plan or elevation drawings.
 - Photos are kept in browser storage on the device, which Safari can clear. The saved survey file is the lasting copy.

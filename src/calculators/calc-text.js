@@ -2,7 +2,7 @@
 import { formatFtIn, formatArea } from '../model/units.js';
 import { METHODS } from './display.js';
 
-export const CALC_NAMES = { display: 'Display size', speakers: 'Ceiling speakers', arrays: 'Ceiling microphone arrays', table: 'Table microphones' };
+export const CALC_NAMES = { display: 'Display size', speakers: 'Ceiling speakers', arrays: 'Ceiling microphone arrays', table: 'Table microphones', camera: 'Camera view' };
 export const INTENT = 'Design-intent geometry only. This does not predict loudness, speech clarity or room acoustics.';
 const ft = m => formatFtIn(m), inches = m => `${Math.round(m / 0.0254)}"`, pct = v => `${Math.floor(v * 100 + 0.01)}%`, many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const panel = r => (r.usedIn ? `${r.usedIn}" panel` : `Image ${inches(r.chosen.diagonal)} diagonal`);
@@ -38,6 +38,26 @@ const TEXT = {
         `${METHODS[v.method].name}: ${METHODS[v.method].basis}.`,
         `Seated eye height ${ft(v.eyeHeight)}, image bottom ${ft(v.imageBottom)}. Limits: 30 degrees up to the top of the image, 60 degrees to the side (AVIXA 2016).`,
         'Image shape is 16:9.',
+      ],
+    };
+  },
+  camera(r, v, c) {
+    const all = r.seen >= 0.995, aim = a => (Math.abs(a) < 0.5 ? 'Straight out' : `${Math.round(Math.abs(a))} degrees toward the ${a > 0 ? 'right' : 'left'} corner`);
+    const tilt = Math.abs(r.tilt) < 0.05 ? 'level' : `${Math.abs(r.tilt)} degrees ${r.tilt > 0 ? 'up' : 'down'}`;
+    return {
+      headline: all ? 'Everyone in view' : `${pct(r.seen)} of the area in view`,
+      rows: [
+        ['Side to side', r.across >= 0.995 ? 'Fits' : `${pct(r.across)} fits`], ['Up and down', r.upDown >= 0.995 ? 'Fits' : `${pct(r.upDown)} fits`],
+        ['Field of view', `${v.hfov} degrees wide, ${Math.round(r.verticalFov)} high`],
+        ['Width needed here', r.neededHfov == null ? 'No lens can do it: part of the area is beside or behind the camera' : `${Math.ceil(r.neededHfov - 0.01)} degrees`],
+        ['Camera', `Wall ${r.wall.label}, ${ft(v.along)} from left corner${c.why.along ? `, ${c.why.along}` : ''}`],
+        ['Lens height', `${ft(v.height)}${c.why.height ? `, ${c.why.height}` : ''}`], ['Aim and tilt', `${aim(r.pan)}, ${tilt}${v.tilt === 'auto' ? ' (best tilt)' : ''}`],
+        ['Detail at the back', r.density == null ? '-' : `${Math.round(r.density * 0.3048)} pixels per foot, a face about ${Math.round(r.facePixels)} pixels wide`],
+      ],
+      notes: [
+        `Shows each person from ${ft(v.low)} to ${ft(v.headTop)}. ${c.area.drawn ? '' : 'The whole room counts as seating until you draw the seating area. '}Red dots on the plan are out of view.`,
+        'For detail, 38 pixels per foot is a video surveillance figure for recognizing someone (IEC 62676-4). No conferencing standard was found.',
+        'Data sheets often give the diagonal field of view, which is wider than the horizontal. People blocking each other and lens distortion are not checked. The picture is 16:9.',
       ],
     };
   },
