@@ -28,9 +28,8 @@ test('desktop equivalent: the white paper has 60 in at 8 ft like a 17 in monitor
   near(like(60, 8), 17, 0.6); near(like(80, 10.5), 18, 0.3);
   near(d.sizeDisplay({ mode: 'desktop', farthestViewer: 8 * FT }).minimum.diagonal / IN, 72, 0.01); // 21 x 96 / 28
 });
-test('30 degree view: the picture fills 30 degrees at the farthest seat', () => {
-  const w = d.sizeDisplay({ mode: 'angle', farthestViewer: 5 }).minimum.width;
-  near(2 * Math.atan(w / 2 / 5) * 180 / Math.PI, 30, 1e-9);
+test('Legrand: a 200 in deep room takes a 100 in diagonal, whatever the shape', () => {
+  for (const aspect of [16 / 9, 16 / 10, 21 / 9]) near(d.sizeDisplay({ mode: 'legrand', farthestViewer: 200 * IN, aspect }).minimum.diagonal / IN, 100, 1e-9);
 });
 test('a panel picked by hand is checked', () => {
   assert.equal(d.sizeDisplay({ mode: 'ratio', farthestViewer: 15 * FT, panelIn: 55 }).bigEnough, false);

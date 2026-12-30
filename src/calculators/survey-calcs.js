@@ -1,11 +1,13 @@
 // Runs the calculators on a survey: fills in what the room knows, then what someone entered.
 // No interface code. room is the result of resolveRoom.
 import { CALC_INPUTS } from '../model/calc-inputs.js';
+import { formatFtIn } from '../model/units.js';
 import { insideWalls, sub, len } from '../model/geometry.js';
-import { sizeDisplay, checkSeats, METHODS } from './display.js';
+import { sizeDisplay, checkSeats, heightPerDistance, METHODS } from './display.js';
 import { viewArea } from './camera.js';
 import { tableMics } from './microphones.js';
-import { sampleArea, speakersInArea, arraysInArea } from './area.js';
+import { projectorLight, ledPitch } from './screens.js';
+import { sampleArea, speakersInArea, arraysInArea, speakersAt, arraysAt } from './area.js';
 
 /**
  * -> { kind, values, from, area, result } or { ..., error } when an input is missing or cannot work.
@@ -47,7 +49,7 @@ export function areaOf(room, whole = false) {
   return Object.assign(area, { drawn: !!poly, boxed, outline: poly ?? null });
 }
 
-const nearestWall = (room, p) => room.walls.map(w => {
+export const nearestWall = (room, p) => room.walls.map(w => {
   const t = Math.max(0, Math.min(w.length, (p[0] - w.a[0]) * w.u[0] + (p[1] - w.a[1]) * w.u[1]));
   return { w, t, d: len(sub(p, [w.a[0] + w.u[0] * t, w.a[1] + w.u[1] * t])) };
 }).sort((x, y) => x.d - y.d)[0];
@@ -70,29 +72,50 @@ const RUN = {
     const spot = displaySpot(survey, room, room.walls.some(w => w.id === v.wallId) ? v.wallId : null);
     fill('wallId', spot.wall.id, spot.why); fill('along', spot.along, spot.why);
     const w = spot.wall, c = [w.a[0] + w.u[0] * v.along, w.a[1] + w.u[1] * v.along];
-    const seats = out.area.points.map(p => { const d = sub(p, c); return { p, side: d[0] * w.u[0] + d[1] * w.u[1], out: -(d[0] * w.out[0] + d[1] * w.out[1]) }; });
+    const local = p => { const d = sub(p, c); return { p, side: d[0] * w.u[0] + d[1] * w.u[1], out: -(d[0] * w.out[0] + d[1] * w.out[1]) }; }, seats = out.area.points.map(local);
     const front = seats.filter(s => s.out > 0.01);
     if (!front.length) throw new RangeError('No part of the area is in front of this wall. Choose another display wall');
-    const far = front.reduce((m, s) => (Math.hypot(s.side, s.out) > Math.hypot(m.side, m.out) ? s : m));
-    fill('farthest', Math.hypot(far.side, far.out), out.area.drawn ? 'farthest point of the area drawn' : 'farthest corner of the room');
-    const base = { farthestViewer: v.farthest, ratio: v.ratio, elementHeightPct: v.elementHeightPct, verticalPixels: v.verticalPixels, desktopIn: v.desktopIn, imageBottom: v.imageBottom, eyeHeight: v.eyeHeight };
-    const size = sizeDisplay({ mode: v.method, panelIn: v.panelIn, ...base });
-    const warnings = size.warnings.filter(t => v.panelIn == null || !/Larger than/.test(t));
-    if (!size.bigEnough) warnings.push('The panel picked is smaller than this method asks for.');
+    const spotted = room.placed.far?.[0] && local(room.placed.far[0]);
+    const far = spotted ?? front.reduce((m, s) => (Math.hypot(s.side, s.out) > Math.hypot(m.side, m.out) ? s : m));
+    fill('farthest', Math.hypot(far.side, far.out), spotted ? 'set on the plan' : out.area.drawn ? 'farthest point of the area drawn' : 'farthest corner of the room');
+    const depth = Math.max(...room.walls.flatMap(x => [x.a, x.b]).map(p => local(p).out));
+    fill('roomDepth', depth > 0.01 ? depth : v.farthest, 'the deepest point of the room, square to the display wall');
+    const panel = v.tech === 'panel', aspect = panel ? 16 / 9 : v.aspect;
+    const base = { ratio: v.ratio, elementHeightPct: v.elementHeightPct, verticalPixels: v.verticalPixels, desktopIn: v.desktopIn, imageBottom: v.imageBottom, eyeHeight: v.eyeHeight, aspect };
+    const sized = (mode, more) => sizeDisplay({ mode, farthestViewer: mode === 'legrand' ? v.roomDepth : v.farthest, ...base, ...more });
+    if (!panel) fill('diagonalIn', Math.ceil(sized(v.method).minimum.diagonal / 0.0254 - 0.01), 'the smallest that works');
+    const size = sized(v.method, { panelIn: panel ? v.panelIn : v.diagonalIn });
+    const warnings = size.warnings.filter(t => (panel && v.panelIn == null) || !/Larger than/.test(t));
+    if (!size.bigEnough) warnings.push('The size picked is smaller than this method asks for.');
     if (v.imageBottom + size.chosen.height > room.ceilingHeight) warnings.push('The image would run past the ceiling at this mounting height.');
     if (size.chosen.width > w.length) warnings.push('The image is wider than the wall.');
+    const seen = out.area.drawn ? checkSeats({ seats, imageWidth: size.chosen.width, closest: size.closestViewer }) : null;
+    let light = null, led = null;
+    if (v.tech === 'projector') {
+      light = projectorLight({ ...size.chosen, ambientFc: v.ambientFc, contrast: v.contrast, gain: v.gain, derate: v.derate, lumens: v.lumens });
+      light.throw = v.throwRatio ? v.throwRatio * size.chosen.width : null;
+      if (!light.enough) warnings.push('The projector to check is not bright enough.');
+      if (light.throw > depth) warnings.push('The throw distance is longer than the room.');
+    }
+    if (v.tech === 'dvled') {
+      fill('nearest', Math.max(0.3, seen ? seen.nearest : size.closestViewer), seen ? 'nearest point of the area drawn' : 'the closest seat allowed. Draw the seating area for the real one');
+      led = ledPitch({ ...size.chosen, nearest: v.nearest, rule: v.pitchRule, columns: v.columns });
+      if (led.pitch == null) warnings.push(`This needs a pitch finer than 0.6 mm. ${led.limit === 'pixels' ? 'Use a larger image or a lower resolution.' : 'Move the nearest viewers back.'}`);
+    }
     return {
-      ...size, warnings, wall: w, center: c, far: from(out, 'farthest') ? far.p : null,
-      seats: out.area.drawn ? checkSeats({ seats, imageWidth: size.chosen.width, closest: size.closestViewer }) : null,
-      others: Object.keys(METHODS).map(mode => { const r = sizeDisplay({ mode, ...base }); return { mode, name: METHODS[mode].name, diagonal: r.minimum.diagonal, classIn: r.classIn }; }),
+      ...size, tech: v.tech, warnings, light, led, wall: w, center: c, far: out.from.farthest === 'survey' ? far.p : null, seats: seen,
+      others: Object.keys(METHODS).map(mode => { const r = sized(mode); return { mode, name: METHODS[mode].name, diagonal: r.minimum.diagonal, classIn: r.classIn }; }),
+      // How far the image in use reaches by every method. depth: measured square to the wall, not from the center.
+      reaches: [...[4, 6, 8].map(ratio => ({ key: `ratio${ratio}`, label: `${ratio}x`, reach: size.chosen.height * ratio })),
+        ...['bdm', 'adm', 'desktop', 'legrand'].map(mode => ({ key: mode, label: { bdm: `Text ${v.elementHeightPct}%`, adm: v.verticalPixels === 2160 ? '4K pixels' : '1080p pixels', desktop: `${v.desktopIn}" desktop`, legrand: 'Legrand' }[mode], reach: size.chosen.height / heightPerDistance({ mode, ...base }), depth: mode === 'legrand' }))],
     };
   },
   camera(survey, room, v, fill, out) {
-    const d = runCalc(survey, room, 'display').result, given = room.walls.find(w => w.id === v.wallId), same = d && (!given || given === d.wall);
+    const own = runCalc(survey, room, 'display'), d = own.result, given = room.walls.find(w => w.id === v.wallId), same = d && (!given || given === d.wall);
     const spot = same ? { wall: d.wall, along: (d.center[0] - d.wall.a[0]) * d.wall.u[0] + (d.center[1] - d.wall.a[1]) * d.wall.u[1], why: 'in line with the display' } : displaySpot(survey, room, given?.id);
     fill('wallId', spot.wall.id, spot.why); fill('along', spot.along, spot.why);
-    const top = same ? runCalc(survey, room, 'display').values.imageBottom + d.chosen.height + 0.1 : 6 * 0.3048;
-    fill('height', Math.min(top, room.ceilingHeight - 0.1), same ? 'just above the display size result' : 'a guess, 6 ft');
+    const low = v.mount === 'below', edge = same ? own.values.imageBottom + (low ? -0.1 : d.chosen.height + 0.1) : (low ? 3 : 6) * 0.3048;
+    fill('height', Math.max(0.3, Math.min(edge, room.ceilingHeight - 0.1)), same ? `just ${v.mount} the display` : `a guess, ${low ? 3 : 6} ft`);
     const w = spot.wall, c = [w.a[0] + w.u[0] * v.along, w.a[1] + w.u[1] * v.along];
     const local = p => { const q = sub(p, c); return { p, side: q[0] * w.u[0] + q[1] * w.u[1], out: -(q[0] * w.out[0] + q[1] * w.out[1]) }; };
     const seats = out.area.points.map(local), mean = k => out.area.grid.reduce((s, p) => s + p[k], 0) / out.area.grid.length, mid = local([mean(0), mean(1)]);
@@ -106,22 +129,39 @@ const RUN = {
   speakers(survey, room, v, fill, out) {
     fill('speakerHeight', room.ceilingHeight, 'the ceiling height');
     if (v.speakerHeight <= v.earHeight) throw new RangeError('The speakers must be above the listeners');
-    return speakersInArea(out.area, v);
+    return room.placed.speakers ? { ...speakersAt(out.area, room.placed.speakers, v), placed: true } : speakersInArea(out.area, v);
   },
   arrays(survey, room, v, fill, out) {
     fill('micHeight', room.ceilingHeight, 'the ceiling height');
-    return arraysInArea(out.area, v);
+    return room.placed.arrays ? { ...arraysAt(out.area, room.placed.arrays, v), placed: true } : arraysInArea(out.area, v);
   },
-  table(survey, room, v, fill, out) {
-    const t = room.objects.filter(o => o.kind === 'table').sort((p, q) => q.width * q.depth - p.width * p.depth)[0];
-    if (t) { fill('tableLength', Math.max(t.width, t.depth), 'the largest table in the survey'); fill('tableWidth', Math.min(t.width, t.depth), 'the largest table in the survey'); }
-    if (!v.tableLength || !v.tableWidth) throw new RangeError('The survey has no table. Tap Change inputs and enter its size');
-    const r = tableMics(v);
-    if (t && out.from.tableLength === 'survey' && out.from.tableWidth === 'survey') {
-      const u = t.width >= t.depth ? t.axis : [-t.axis[1], t.axis[0]];
-      r.spots = r.positions.map(p => { const d = p.x - v.tableLength / 2; return [t.center[0] + u[0] * d, t.center[1] + u[1] * d]; });
+  table(survey, room, v) {
+    const placed = room.placed.table, warnings = new Set();
+    // Anything under about 22 inches is a coffee or side table.
+    let tables = room.objects.filter(o => o.kind === 'table' && o.height > 0.55).map(o => ({ o, tableLength: Math.max(o.width, o.depth), tableWidth: Math.min(o.width, o.depth) })).sort((p, q) => q.tableLength * q.tableWidth - p.tableLength * p.tableWidth);
+    if (v.which === 'largest') tables = tables.slice(0, 1);
+    if (v.which === 'own') {
+      if (!v.tableLength || !v.tableWidth) throw new RangeError('Enter the table length and width');
+      tables = [{ o: null, tableLength: v.tableLength, tableWidth: v.tableWidth }];
     }
-    return r;
+    if (placed) return { placed: true, count: placed.length, spots: placed, tables: [], warnings: [] };
+    if (!tables.length) throw new RangeError('The survey has no table. Tap Change inputs to enter a size, or place microphones on the plan');
+    const done = tables.map(t => {
+      try {
+        const r = tableMics({ ...v, tableLength: t.tableLength, tableWidth: t.tableWidth });
+        r.warnings.forEach(x => warnings.add(x));
+        if (!t.o) return { ...t, ...r, spots: [] };
+        const { o } = t, u = o.width >= o.depth ? o.axis : [-o.axis[1], o.axis[0]];
+        return { ...t, ...r, spots: r.positions.map(p => { const d = p.x - t.tableLength / 2; return [o.center[0] + u[0] * d, o.center[1] + u[1] * d]; }) };
+      } catch (e) {
+        if (!(e instanceof RangeError) || tables.length === 1) throw e;
+        warnings.add(`A ${formatFtIn(t.tableLength)} x ${formatFtIn(t.tableWidth)} table is too wide for one row of microphones, so it has none here.`);
+        return { ...t, count: 0, spots: [] };
+      }
+    });
+    return { count: done.reduce((n, t) => n + t.count, 0), tables: done, spots: v.which === 'own' ? null : done.flatMap(t => t.spots), warnings: [...warnings] };
   },
 };
-const from = (out, key) => out.from[key] === 'survey';
+
+/** Every calculator on one plan: { display, speakers, arrays, table, camera }. */
+export const runAll = (survey, room) => Object.fromEntries(Object.keys(CALC_INPUTS).map(kind => [kind, runCalc(survey, room, kind)]));

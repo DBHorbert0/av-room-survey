@@ -33,7 +33,10 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - A kind of site item with no entries is "not recorded" until someone ticks "Looked, none found".
 - The report is separate from the drawing set and always prints on Letter, portrait.
 
-- Display size starts on the 4/6/8 rule at 6x, because Ben rarely controls the content. It gives the same size as DISCAS basic at 3% text (4x equals 2%, 8x equals 4%). The other methods are in the same list.
+- Display size starts on the 4/6/8 rule at 6x, because content is rarely known at survey time. It gives the same size as DISCAS basic at 3% text (4x equals 2%, 8x equals 4%). The other methods are in the same list. The 30 degree video view was removed on 2026-12-30.
+- The Legrand method (screen diagonal = half the room depth) copies legrandscreencalculator.com, read 2026-12-30. It uses room depth, not the farthest seat.
+- Projector lumens = room light x contrast x area / gain / derating (AVIXA), and never under 15 foot-lamberts (Legrand). LED pitch uses the comfortable distance published by Planar and AVIXA. Sources are in `src/calculators/screens.js`.
+- Items placed by hand on the plan replace the automatic layout for that kind, and are stored against the walls like the listening area.
 - Ceiling arrays: talkers within 13 ft, mouth to microphone. Shure and Sennheiser allow 16 ft; Sennheiser, Cisco, Biamp and Q-SYS prefer 10 to 13 ft.
 - Table microphones: 1.5 m radius to a talker 1 ft back from the edge (Cisco), and at most 8 ft between microphones (Biamp).
 - Calculator results are worked out again each time, so they follow corrected dimensions. The survey keeps only the inputs someone changed.
@@ -45,7 +48,7 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - One survey file holds one room.
 
 ## Known limits
-- Calculators: the camera view ignores lens distortion and people blocking each other. One listening area per survey. The image is 16:9, and view over the heads in front is not checked. The 2016 DISCAS examples were checked, not the 2026 edition. The desktop rule comes from a projector maker, and the 30 degree view from a guideline SMPTE withdrew.
+- Calculators: the camera view ignores lens distortion and people blocking each other. One listening area per survey. Flat panels are 16:9, LED brightness and cabinet sizes are not calculated, and view over the heads in front is not checked. The 2016 DISCAS examples were checked, not the 2026 edition. The desktop rule comes from a projector maker. Tables under about 22 inches high get no microphones.
 - Speaker and microphone layouts are geometry, not acoustic prediction, and do not avoid lights, ducts or tiles.
 - Site items show in the report only, not on the plan or elevation drawings.
 - Photos are kept in browser storage on the device, which Safari can clear. The saved survey file is the lasting copy.

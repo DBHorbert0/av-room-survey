@@ -5,7 +5,8 @@ import { METHODS } from './display.js';
 export const CALC_NAMES = { display: 'Display size', speakers: 'Ceiling speakers', arrays: 'Ceiling microphone arrays', table: 'Table microphones', camera: 'Camera view' };
 export const INTENT = 'Design-intent geometry only. This does not predict loudness, speech clarity or room acoustics.';
 const ft = m => formatFtIn(m), inches = m => `${Math.round(m / 0.0254)}"`, pct = v => `${Math.floor(v * 100 + 0.01)}%`, many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
-const panel = r => (r.usedIn ? `${r.usedIn}" panel` : `Image ${inches(r.chosen.diagonal)} diagonal`);
+const panel = r => (r.tech === 'panel' ? (r.usedIn ? `${r.usedIn}" panel` : `Image ${inches(r.chosen.diagonal)} diagonal`) : `${r.usedIn}" ${r.tech === 'dvled' ? 'LED wall' : 'projected image'}`);
+const round = (n, step) => (Math.ceil(n / step - 0.01) * step).toLocaleString('en-US'), HAND = ['Layout', 'Placed by hand'];
 
 /** -> { title, headline, rows: [[name, value]], warnings, notes } or { title, error } */
 export function calcText(c) {
@@ -18,15 +19,28 @@ export function calcText(c) {
 
 const TEXT = {
   display(r, v, c) {
-    const s = r.seats, guess = c.from.wallId === 'survey' ? `, ${c.why.wallId}` : '';
-    const how = { ratio: `, ${v.ratio}x image height`, bdm: `, text at ${v.elementHeightPct}%`, adm: `, ${v.verticalPixels} rows`, desktop: `, ${v.desktopIn}" monitor`, angle: '' }[v.method];
+    const s = r.seats, L = r.light, D = r.led, guess = c.from.wallId === 'survey' ? `, ${c.why.wallId}` : '';
+    const how = { ratio: `, ${v.ratio}x image height`, bdm: `, text at ${v.elementHeightPct}%`, adm: `, ${v.verticalPixels} rows`, desktop: `, ${v.desktopIn}" monitor`, legrand: '' }[v.method];
     return {
       headline: r.bigEnough ? panel(r) : `${panel(r)} is too small`,
       rows: [
         ['Method', METHODS[v.method].name + how],
         ['Smallest image', `${inches(r.minimum.diagonal)} diagonal, ${inches(r.minimum.height)} high`],
+        ...(r.tech === 'panel' ? [] : [['Image', `${ft(r.chosen.width)} wide x ${ft(r.chosen.height)} high`]]),
+        ...(L ? [
+          ['Lumens needed', `${round(L.needed, 100)}, set by ${L.limit === 'contrast' ? `${v.contrast}:1 contrast` : 'the 15 foot-lambert minimum'}`],
+          [v.lumens ? `With ${v.lumens.toLocaleString('en-US')} lumens` : 'That gives', `${Math.round(L.footLamberts)} foot-lamberts${L.contrast ? `, ${L.contrast.toFixed(L.contrast < 10 ? 1 : 0)}:1 contrast` : ''}`],
+          ...(L.throw ? [['Throw distance', `${ft(L.throw)}, lens to screen`]] : []),
+        ] : []),
+        ...(D ? [
+          ['Pixel pitch', D.pitch ? `${D.pitch} mm or finer` : `${D.forViewer < D.forPixels ? D.forViewer.toFixed(2) : D.forPixels.toFixed(2)} mm, finer than usual products`],
+          ['Pitch limits', `${D.forViewer.toFixed(1)} mm for the nearest viewer at ${ft(v.nearest)}${Number.isFinite(D.forPixels) ? `, ${D.forPixels.toFixed(1)} mm to show ${v.columns === 3840 ? '4K' : '1080p'}` : ''}`],
+          ['Pixels on the wall', `${D.columns.toLocaleString('en-US')} x ${D.rows.toLocaleString('en-US')}`],
+          ['Pixels disappear at', ft(D.acuity)],
+        ] : []),
+        ...(v.method === 'legrand' ? [['Room depth', `${ft(v.roomDepth)}${c.why.roomDepth ? '' : ', entered'}`]] : []),
         ['Farthest viewer', `${ft(v.farthest)}${c.why.farthest ? `, ${c.why.farthest}` : ', entered'}`],
-        ['This size reaches', ft(r.farthestForChosen)],
+        ['This size reaches', `${ft(r.farthestForChosen)}${v.method === 'legrand' ? ' of room depth' : ''}`],
         ['Display wall', `Wall ${r.wall.label}, center ${ft(v.along)} from left corner${guess}`],
         ['Closest seat allowed', `${ft(r.closestViewer)}, for a top edge at ${ft(v.imageBottom + r.chosen.height)}`],
         ...(s ? [
@@ -37,13 +51,15 @@ const TEXT = {
       notes: [
         `${METHODS[v.method].name}: ${METHODS[v.method].basis}.`,
         `Seated eye height ${ft(v.eyeHeight)}, image bottom ${ft(v.imageBottom)}. Limits: 30 degrees up to the top of the image, 60 degrees to the side (AVIXA 2016).`,
-        'Image shape is 16:9.',
+        ...(L ? [`Lumens = room light x contrast x area / gain / ${v.derate} (AVIXA). Room light ${v.ambientFc} foot-candles on the screen, gain ${v.gain}. Measure the room light at the screen with the projector off: it changes the answer most.`] : []),
+        ...(D ? ['Pitch rules are from Planar and AVIXA. Round the size to whole LED cabinets. LED brightness is not calculated.'] : []),
+        ...(r.tech === 'panel' ? ['Image shape is 16:9.'] : []),
       ],
     };
   },
   camera(r, v, c) {
     const all = r.seen >= 0.995, aim = a => (Math.abs(a) < 0.5 ? 'Straight out' : `${Math.round(Math.abs(a))} degrees toward the ${a > 0 ? 'right' : 'left'} corner`);
-    const tilt = Math.abs(r.tilt) < 0.05 ? 'level' : `${Math.abs(r.tilt)} degrees ${r.tilt > 0 ? 'up' : 'down'}`;
+    const tilt = Math.abs(r.tilt) < 0.05 ? 'level' : `${Math.abs(r.tilt)} degree${Math.abs(r.tilt) === 1 ? '' : 's'} ${r.tilt > 0 ? 'up' : 'down'}`;
     return {
       headline: all ? 'Everyone in view' : `${pct(r.seen)} of the area in view`,
       rows: [
@@ -64,21 +80,21 @@ const TEXT = {
   speakers(r, v) {
     return {
       headline: many(r.count, 'speaker'),
-      rows: [['Spacing', r.count > 1 ? `Up to ${ft(r.maxSpacing)}` : 'One speaker'], ['Coverage circle', `${ft(r.diameter)} across at ear height`], ['Area covered', pct(r.covered)], ['Speaker height', ft(v.speakerHeight)]],
-      notes: [`${v.coverageAngle} degree coverage, ${{ edge: 'edge to edge', minimum: 'minimum overlap', full: 'full overlap' }[v.density]}, ${v.pattern === 'hex' ? 'hexagonal' : 'square'} layout, ears at ${ft(v.earHeight)}.`, 'Move positions to suit tiles, lights and ducts.', INTENT],
+      rows: [r.placed ? HAND : ['Spacing', r.count > 1 ? `Up to ${ft(r.maxSpacing)}` : 'One speaker'], ['Coverage circle', `${ft(r.diameter)} across at ear height`], ['Area covered', pct(r.covered)], ['Speaker height', ft(v.speakerHeight)]],
+      notes: [`${v.coverageAngle} degree coverage, ears at ${ft(v.earHeight)}.`, ...(r.placed ? [] : [`${{ edge: 'Edge to edge', minimum: 'Minimum overlap', full: 'Full overlap' }[v.density]}, ${v.pattern === 'hex' ? 'hexagonal' : 'square'} layout.`]), 'Move positions to suit tiles, lights and ducts.', INTENT],
     };
   },
   arrays(r, v) {
     return {
       headline: r.count == null ? 'No ceiling layout works' : many(r.count, 'ceiling array'),
-      rows: [['Farthest talker', r.farthest == null ? '-' : `${ft(r.farthest)}, mouth to microphone`], ['Limit used', ft(v.maxTalkerDistance)], ['Microphone height', ft(v.micHeight)]],
+      rows: [...(r.placed ? [HAND] : []), ['Farthest talker', r.farthest == null ? '-' : `${ft(r.farthest)}, mouth to microphone`], ['Limit used', ft(v.maxTalkerDistance)], ['Microphone height', ft(v.micHeight)]],
       notes: ['Makers prefer 10 to 13 ft and allow about 16 ft in a well-treated room. Use 10 ft or less in a hard, echoing room.', `Mouth height ${ft(v.mouthHeight)}. No published standard sets a microphone count.`, INTENT],
     };
   },
-  table(r, v, c) {
+  table(r, v) {
     return {
       headline: many(r.count, 'table microphone'),
-      rows: [['Spacing', r.count > 1 ? ft(r.spacing) : 'Middle of the table'], ['Table', `${ft(v.tableLength)} x ${ft(v.tableWidth)}${c.why.tableLength ? `, ${c.why.tableLength}` : ''}`], ['Pickup radius', ft(v.pickupRadius)]],
+      rows: [...(r.placed ? [HAND] : r.tables.map((t, i) => [r.tables.length > 1 ? `Table ${i + 1}` : 'Table', `${ft(t.tableLength)} x ${ft(t.tableWidth)}: ${many(t.count, 'microphone')}${t.count > 1 ? `, ${ft(t.spacing)} apart` : ''}`])), ['Pickup radius', ft(v.pickupRadius)]],
       notes: [`One row along the middle, talkers ${ft(v.seatSetback)} back from the edge. The 1.5 m radius is Cisco's figure for its table microphones.`, 'People at the ends of the table are not checked separately.', INTENT],
     };
   },

@@ -3,7 +3,7 @@
 // the room. No interface code.
 import { edit, wallEnds } from './survey.js';
 import { follow } from './geometry.js';
-import { CALC_INPUTS } from './calc-inputs.js';
+import { REPORT_KEYS } from './calc-inputs.js';
 
 /** changes: { field: value }; null goes back to the default or to the survey's own value. */
 export const setCalc = (survey, kind, changes) => edit(survey, s => {
@@ -14,7 +14,7 @@ export const setCalc = (survey, kind, changes) => edit(survey, s => {
 
 export const setInReport = (survey, kind, on) => edit(survey, s => {
   const c = s.calcs ??= {};
-  c.report = Object.keys(CALC_INPUTS).filter(k => (k === kind ? on : c.report?.includes(k)));
+  c.report = REPORT_KEYS.filter(k => (k === kind ? on : c.report?.includes(k)));
 });
 
 /**
@@ -24,13 +24,26 @@ export const setInReport = (survey, kind, on) => edit(survey, s => {
 export const setArea = (survey, room, points) => edit(survey, s => {
   const c = s.calcs ??= {};
   if (!points) { delete c.area; return; }
+  c.area = toRaw(s, room, simplify(points, 0.04));
+});
+
+/** Points on the resolved plan -> stored points, against the walls as scanned. */
+function toRaw(s, room, points) {
   const raw = wallEnds(s.room);
-  c.area = simplify(points, 0.04).map(p => {
+  return points.map(p => {
     let q = follow(p, room.walls, raw);
     for (let i = 0; i < 6; i++) { const at = follow(q, raw, room.walls); q = [q[0] + p[0] - at[0], q[1] + p[1] - at[1]]; }
     return q;
   });
+}
+
+/** Keeps the places someone chose for one kind of item (see PLACED). null goes back to the automatic layout. */
+export const setPlaced = (survey, room, kind, points) => edit(survey, s => {
+  const c = s.calcs ??= {}, placed = c.placed ??= {};
+  if (points) placed[kind] = toRaw(s, room, points); else delete placed[kind];
+  if (kind === 'far' && points && c.display) delete c.display.farthest; // the point now says how far
 });
+export const setLayers = (survey, layers) => edit(survey, s => { (s.calcs ??= {}).layers = layers; });
 
 /** Drops points of a hand-drawn line that sit within `tolerance` of the line without them. */
 export function simplify(pts, tolerance) {

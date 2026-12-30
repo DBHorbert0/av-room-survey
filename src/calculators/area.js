@@ -75,6 +75,22 @@ export function speakersInArea(area, { speakerHeight, earHeight = SPK.earHeight,
   return { ...best, count: best.positions.length, diameter, maxSpacing: s, levelGainDb, levelVariationDb, warnings };
 }
 
+/** The same results for speakers someone placed by hand. */
+export function speakersAt(area, positions, { speakerHeight, earHeight = SPK.earHeight, coverageAngle = SPK.coverageAngle }) {
+  const diameter = coverageDiameter({ speakerHeight, earHeight, coverageAngle }), share = covered(area.points, positions, diameter / 2);
+  return { positions, count: positions.length, diameter, covered: share, warnings: share < 0.99 ? ['Part of the area is outside every coverage circle.'] : [] };
+}
+
+export function arraysAt(area, positions, { micHeight, mouthHeight = MIC.mouthHeight, maxTalkerDistance = MIC.maxTalkerDistance }) {
+  requirePositive({ micHeight, mouthHeight, maxTalkerDistance });
+  if (micHeight <= mouthHeight) throw new RangeError('The microphone must be above the talkers');
+  const drop = micHeight - mouthHeight, reach = Math.sqrt(Math.max(0, maxTalkerDistance ** 2 - drop ** 2)), warnings = [];
+  const farthest = positions.length ? Math.hypot(Math.sqrt(Math.max(...area.points.map((p) => nearest(p, positions)[1]))), drop) : null;
+  if (farthest == null || farthest > maxTalkerDistance + 1e-6) warnings.push('Some talkers are beyond the distance limit.');
+  if (micHeight > MIC.maxMountHeight + 0.01) warnings.push('Mounted above 12 ft, the height Shure gives for most rooms. Consider hanging the microphone lower.');
+  return { positions, count: positions.length, farthest, reach, drop, warnings };
+}
+
 /** Fewest ceiling arrays that keep every talker in the area within maxTalkerDistance, mouth to microphone. */
 export function arraysInArea(area, { micHeight, mouthHeight = MIC.mouthHeight, maxTalkerDistance = MIC.maxTalkerDistance }) {
   requirePositive({ micHeight, mouthHeight, maxTalkerDistance });

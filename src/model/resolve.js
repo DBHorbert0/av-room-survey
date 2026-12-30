@@ -79,7 +79,8 @@ export function resolveRoom(survey) {
   else if (loose.length) warnings.push(`Not part of the room outline: wall ${loose.map(w => w.label).join(', ')}.`);
   const xs = walls.flatMap(w => [w.a[0], w.b[0]]), zs = walls.flatMap(w => [w.a[1], w.b[1]]);
   return {
-    walls, objects, loops, closed, listeningArea: survey.calcs?.area?.map(p => follow(p, ends, walls)) ?? null, edges: loops.flatMap(l => l.edges), ceilingHeight: ceiling, warnings,
+    walls, objects, loops, closed, listeningArea: survey.calcs?.area?.map(p => follow(p, ends, walls)) ?? null,
+    placed: Object.fromEntries(Object.entries(survey.calcs?.placed ?? {}).map(([k, list]) => [k, list.map(p => follow(p, ends, walls))])), edges: loops.flatMap(l => l.edges), ceilingHeight: ceiling, warnings,
     floorArea: closed ? loops.reduce((s, l) => s + l.area, 0) : null,
     bounds: walls.length ? { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) } : null,
   };

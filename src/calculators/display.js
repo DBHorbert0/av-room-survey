@@ -8,7 +8,7 @@
 //  [D] 4/6/8 rule: Epson "Display Size Matters" white paper (PKE Consulting, 2015) and level3av.com.
 //  [E] Desktop equivalent: the same white paper. A room display should look as large as a 21 in monitor
 //      at 28 in, and never smaller than an 18 in one. Epson sells projectors, which this rule favors.
-//  [F] 30 degree picture width from the farthest seat: SMPTE EG 18-1994, withdrawn in 2003. For video.
+//  [F] Screen diagonal = room depth / 2: legrandscreencalculator.com (Da-Lite). For 16:9 that is 4.1x image height.
 //  [C] risertools.com and thewestwas.one: print FV = IH x %EH x 200 and closest viewer 1.732 x IH.
 // STATUS
 //  The standard's text was not available. AVIXA now lists a 2026 edition; only the 2016 edition's
@@ -34,7 +34,7 @@ export const METHODS = Object.freeze({
   bdm: { name: 'DISCAS, basic (text height)', basis: 'AVIXA V202.01:2016 method, checked against its published examples' },
   adm: { name: 'DISCAS, analytical (pixel detail)', basis: 'AVIXA V202.01:2016 method, checked against its published examples' },
   desktop: { name: 'Desktop equivalent', basis: 'Vendor white paper (Epson, 2015), not a standard' },
-  angle: { name: '30 degree video view', basis: 'SMPTE EG 18, a cinema guideline withdrawn in 2003' },
+  legrand: { name: 'Legrand (half the room depth)', basis: 'Rule used by Legrand\'s Da-Lite screen calculator, not a standard. It works from room depth, not the farthest seat' },
 });
 export const DESKTOP_DISTANCE = 28 * 0.0254; // [E]
 export function heightPerDistance({
@@ -47,7 +47,7 @@ export function heightPerDistance({
     case 'bdm': return 1 / (ACUITY_BDM * (elementHeightPct / 100));
     case 'adm': return verticalPixels / ACUITY_ADM;
     case 'desktop': return imageFromDiagonal(desktopIn * 0.0254).height / DESKTOP_DISTANCE; // a 16:9 monitor
-    case 'angle': return (2 * Math.tan(rad(15))) / aspect;
+    case 'legrand': return 1 / (2 * Math.hypot(1, aspect)); // for each meter of room depth
     default: throw new RangeError('unknown display method');
   }
 }
