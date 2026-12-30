@@ -9,6 +9,7 @@ import { drawingSet, dimText, STATUS } from '../drawing/drawings.js';
 import { toSvg, toPdf } from '../drawing/render.js';
 import { reportSet } from '../report/report.js';
 import { siteItems } from './site-items.js';
+import { calcViews } from './calcs.js';
 import { photoViews } from './photos.js';
 import { photoStore } from './photo-store.js';
 import { saveFile } from './save-file.js';
@@ -68,6 +69,7 @@ function draw() {
   }
   $('list').innerHTML = html;
   items.draw($('items'));
+  calcs.draw($('calcs'));
 }
 
 let timer;
@@ -98,6 +100,7 @@ const readOr = (id, name, { zero = false, blank } = {}) => {
 
 function dialog(html, onSave) {
   const d = $('dialog');
+  d.className = '';
   d.innerHTML = `<form method="dialog">${html}<p class="error" id="error" role="alert"></p></form>`;
   const form = d.firstElementChild;
   form.onsubmit = e => {
@@ -186,6 +189,8 @@ function addItem(kind = 'door') {
 const photos = photoViews({ $, esc, dialog, actions, change, survey: () => survey, say });
 const items = siteItems({ $, esc, photos, dialog, lengthBoxes, readOr, actions, measured, change, survey: () => survey, room: () => drawn.room });
 
+const calcs = calcViews({ $, esc, dialog, lengthBoxes, readOr, actions, change, survey: () => survey, room: () => drawn.room });
+
 const items_ = n => `${n} ${n === 1 ? 'item' : 'items'} of furniture or equipment`;
 async function openFiles(files) {
   if (!files.length) return;
@@ -233,6 +238,7 @@ $('show').onchange = e => { show = e.target.value; store.set(SHOW, show); draw()
 $('zoom').onclick = () => { const on = $('sheets').classList.toggle('big'); $('zoom').textContent = on ? 'Fit width' : 'Zoom in'; };
 for (const b of document.querySelectorAll('button[data-view]')) b.onclick = () => {
   document.body.dataset.view = b.dataset.view;
+  calcs.draw($('calcs'));
   document.querySelectorAll('button[data-view]').forEach(x => x.setAttribute('aria-pressed', x.dataset.view === b.dataset.view || (x.dataset.view === 'dims' && b.dataset.view === 'draw' && !x.closest('nav'))));
 };
 

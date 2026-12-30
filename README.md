@@ -5,10 +5,11 @@ Static web app: no build step, no server code. Serve this folder over https and 
 | Folder | Holds | May import |
 |---|---|---|
 | `src/model` | Room model, edits, corner solving, units. No interface code | itself |
+| `src/calculators` | Display, speaker and microphone math, layouts for an area of any shape (`area.js`), inputs filled from the survey (`survey-calcs.js`), result wording. No interface code. Each file lists its sources | model |
 | `src/import` | One reader per scan format | model |
 | `src/drawing` | Sheets (plan, elevations, schedule) as a shape list, drawn to SVG and PDF | model |
 | `src/files` | A survey as files: JSON, or a zip of JSON plus photos | model, import |
-| `src/report` | The survey report (summary, key plan, site items, dimensions), as the same kind of shape list | model, drawing |
+| `src/report` | The survey report (summary, key plan, site items, calculations, dimensions), as the same kind of shape list | model, drawing, calculators |
 | `src/sample` | The labeled sample room | model |
 | `src/ui` | Screen code, saving files | everything |
 | `vendor` | jsPDF 4.2.1, unmodified | |
@@ -32,6 +33,11 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - A kind of site item with no entries is "not recorded" until someone ticks "Looked, none found".
 - The report is separate from the drawing set and always prints on Letter, portrait.
 
+- Display size starts on the 4/6/8 rule at 6x, because Ben rarely controls the content. It gives the same size as DISCAS basic at 3% text (4x equals 2%, 8x equals 4%). The other methods are in the same list.
+- Ceiling arrays: talkers within 13 ft, mouth to microphone. Shure and Sennheiser allow 16 ft; Sennheiser, Cisco, Biamp and Q-SYS prefer 10 to 13 ft.
+- Table microphones: 1.5 m radius to a talker 1 ft back from the edge (Cisco), and at most 8 ft between microphones (Biamp).
+- Calculator results are worked out again each time, so they follow corrected dimensions. The survey keeps only the inputs someone changed.
+
 ## Assumptions the project plan may settle
 - The report's sections, order and wording are a proposal. The real report format is not confirmed.
 - Wall lines are inside faces. Thickness is drawn at about 4 3/4" when the scan gives none.
@@ -39,6 +45,8 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - One survey file holds one room.
 
 ## Known limits
+- Calculators: the camera is not in the app yet. One listening area per survey. The image is 16:9, and view over the heads in front is not checked. The 2016 DISCAS examples were checked, not the 2026 edition. The desktop rule comes from a projector maker, and the 30 degree view from a guideline SMPTE withdrew.
+- Speaker and microphone layouts are geometry, not acoustic prediction, and do not avoid lights, ducts or tiles.
 - Site items show in the report only, not on the plan or elevation drawings.
 - Photos are kept in browser storage on the device, which Safari can clear. The saved survey file is the lasting copy.
 - A picture taken from inside the app may not also be in the phone's photo library.

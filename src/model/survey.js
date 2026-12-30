@@ -3,6 +3,7 @@
 import { scanned, entered, valueOf } from './dimension.js';
 import { sub, len, cross, follow, insideWalls, cluster, traceOutline } from './geometry.js';
 import { PIN_KINDS, PIN_PLACES } from './pin-kinds.js';
+import { calcProblem } from './calc-inputs.js';
 
 export const SCHEMA = 'avsurvey.survey';
 export const SCHEMA_VERSION = 1;
@@ -192,7 +193,7 @@ export function surveyFromSegments(segments, height, { verified = false, info = 
  * changes. room.chain lists them left to right, seen from inside. Positions in a
  * typed-in room come only from the lengths and turns, so none is kept as measured.
  */
-function relay(room) {
+function relay(room, calcs) {
   if (!room.chain) return;
   const before = wallEnds(room), byId = id => room.walls.find(w => w.id === id);
   const start = before.find(e => e.id === room.chain[0]).a;
@@ -216,6 +217,7 @@ function relay(room) {
     const [x, z] = follow([o.position[0], o.position[2]], kept, moved);
     o.position = [x, o.position[1], z];
   }
+  if (calcs?.area) calcs.area = calcs.area.map(p => follow(p, kept, moved));
 }
 
 /**
@@ -263,7 +265,7 @@ export const setDim = (survey, ref, { override, verified }) => edit(survey, s =>
   const [group, id, field] = splitRef(ref);
   if (group === 'walls' && field === 'width') {
     s.room.walls.find(w => w.id === id).assumed = false; // someone has now said how long it is
-    relay(s.room);
+    relay(s.room, s.calcs);
     unhook(s);
   }
 });
@@ -372,5 +374,7 @@ export function readSurvey(data) {
   }
   unhook(data);
   if (data.noneFound != null && !Array.isArray(data.noneFound)) bad('site item list');
+  const wrong = calcProblem(data.calcs, r.walls);
+  if (wrong) bad(wrong);
   return data;
 }

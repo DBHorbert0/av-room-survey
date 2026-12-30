@@ -23,6 +23,7 @@ Value used: `override` if set, else `scanned`. The scanned number is never chang
 | `room.measurements[]` | id, label, `value` (Dimension) |
 | `pins[]` | Site items, below |
 | `noneFound[]` | Optional. Kinds of site item someone looked for and did not find |
+| `calcs` | Optional. Calculator settings, below |
 | `photos[]` | id, what it shows (`pinId` or `wallId`; neither: the room in general), caption, width and height in pixels, takenAt. The picture is the separate file `photos/<id>.jpg` |
 
 **Wall:** id, label (A, B, C clockwise), `position` (center `[x,y,z]`), `axis` (unit `[x,z]`, left to right **seen from inside**), Dimensions `width` (length) and `height`, `thickness` (drawing only), confidence, curved, `topProfile` (outline of an uneven wall as `[from left corner, up from base]`, or null), `assumed` (added to close a gap). A wall `height` with both values null follows the ceiling.
@@ -41,6 +42,9 @@ Value used: `override` if set, else `scanned`. The scanned number is never chang
 id, `kind` (see `pin-kinds.js`), label (tag such as P1, never reused while a higher one exists), `place` (wall, floor, ceiling, room), `wallId` (null for room), details, followUp, and three Dimensions whose values may both be null when not measured: `along` (from the wall's left corner, seen from inside), `away` (from the wall face into the room; floor and ceiling only), `height` (above the floor).
 
 Read positions from `resolvePins(survey, resolvedRoom)` in `pins.js`: point = `a + u * along - out * away`, so a pin moves with corrected walls.
+
+## Calculator settings
+`calcs.area`: the listening area as `[x, z]` points, stored against the walls as scanned. Read it from `resolveRoom().listeningArea`, which moves it with corrected walls. `calcs.display`, `speakers`, `arrays`, `table`: only the inputs someone changed, named and checked in `src/model/calc-inputs.js`. `calcs.report`: the calculators to print. Results are not stored; get them from `runCalc(survey, room, kind)`.
 
 ## Adding a scan format
 A reader is `{ name, find(json), read(part) }` in `src/import`. `read` returns plain meters (see the comment on `buildSurvey`). Openings need a center. `buildSurvey` handles rotation, left-to-right order, lettering and floor level.

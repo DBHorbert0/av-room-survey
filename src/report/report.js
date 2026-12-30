@@ -8,6 +8,9 @@ import { resolveRoom } from '../model/resolve.js';
 import { listDimensions } from '../model/list.js';
 import { PIN_KINDS } from '../model/pin-kinds.js';
 import { numberPhotos } from '../model/photos.js';
+import { runCalc } from '../calculators/survey-calcs.js';
+import { calcText } from '../calculators/calc-text.js';
+import { drawCoverage } from '../drawing/coverage.js';
 import { resolvePins, pinLocation, kindStatus } from '../model/pins.js';
 
 const SIZE = { w: 612, h: 792 }, M = 44, W = SIZE.w - 2 * M, TOP = M + 10, BOTTOM = SIZE.h - M - 22, SOFT = '#5b6065';
@@ -18,6 +21,7 @@ export function reportSet(survey, hasPhoto = () => false) {
   summary(f, survey, room, pins, photos.filter(p => !hasPhoto(p.id)).length);
   if (room.walls.length) keyPlan(f, room, pins);
   itemTables(f, survey, pins, photos);
+  calcPages(f, survey, room);
   photoPages(f, photos, hasPhoto);
   roomTables(f, survey, room);
   f.sheets.forEach((s, i) => footer(s, survey, i + 1, f.sheets.length));
@@ -194,6 +198,26 @@ function itemTables(f, survey, pins, photos) {
   }
   if (none.length) paragraph(f, `Looked for, none found: ${none.join(', ')}.`);
   if (unchecked.length) paragraph(f, `Not recorded: ${unchecked.join(', ')}.`);
+}
+
+/** The calculator results someone ticked for the report, each with its plan. */
+function calcPages(f, survey, room) {
+  const kinds = survey.calcs?.report ?? [];
+  if (!kinds.length || !room.walls.length) return;
+  heading(f, 'AV calculations', 340);
+  paragraph(f, 'Preliminary sizing from the dimensions in this report. Check it against the final product data.', { size: 8.5, color: SOFT });
+  for (const kind of kinds) {
+    const c = runCalc(survey, room, kind), t = calcText(c), H = 210;
+    const plan = !t.error && (kind !== 'table' || c.result.spots);
+    f.need(plan ? H + 50 : 90);
+    f.s.text(M, f.y + 7, t.title, left({ size: 11, bold: true })); f.y += 18;
+    if (t.error) { paragraph(f, `No result. ${t.error}`, { color: RED }); continue; }
+    paragraph(f, t.headline, { size: 14, bold: true });
+    if (plan) { drawCoverage(f.s, { x: M + W / 2 - 170, y: f.y, w: 340, h: H }, room, c); f.y += H + 6; }
+    table(f, [{ title: 'Result', w: 28 }, { title: 'Value', w: 72 }], t.rows.map(cells => ({ cells })));
+    bullets(f, t.warnings, { color: RED, size: 8.5 }); bullets(f, t.notes, { color: SOFT, size: 8.5 });
+    f.y += 8;
+  }
 }
 
 const seePhotos = list => (list.length ? `\nPhoto${list.length > 1 ? 's' : ''} ${list.map(p => p.n).join(', ')}.` : '');

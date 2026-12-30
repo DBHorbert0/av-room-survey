@@ -7,7 +7,7 @@ import { sub, len, follow, solveCorners, traceOutline } from './geometry.js';
 import { formatFtIn } from './units.js';
 
 /**
- * -> { walls, objects, loops, closed, edges, floorArea, ceilingHeight, bounds, warnings }
+ * -> { walls, objects, listeningArea ([x, z] points or null), loops, closed, edges, floorArea, ceilingHeight, bounds, warnings }
  * Each wall runs a -> b, left to right as seen from inside; `out` points away
  * from the room (from its larger side, for a wall with floor on both sides).
  * `edges` are the outline and columns only: use them to ask if a point is in the room.
@@ -79,7 +79,7 @@ export function resolveRoom(survey) {
   else if (loose.length) warnings.push(`Not part of the room outline: wall ${loose.map(w => w.label).join(', ')}.`);
   const xs = walls.flatMap(w => [w.a[0], w.b[0]]), zs = walls.flatMap(w => [w.a[1], w.b[1]]);
   return {
-    walls, objects, loops, closed, edges: loops.flatMap(l => l.edges), ceilingHeight: ceiling, warnings,
+    walls, objects, loops, closed, listeningArea: survey.calcs?.area?.map(p => follow(p, ends, walls)) ?? null, edges: loops.flatMap(l => l.edges), ceilingHeight: ceiling, warnings,
     floorArea: closed ? loops.reduce((s, l) => s + l.area, 0) : null,
     bounds: walls.length ? { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) } : null,
   };
