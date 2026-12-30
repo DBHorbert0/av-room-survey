@@ -52,7 +52,7 @@ test('mics go on every table, and coffee tables are left out', () => {
 });
 test('camera below the display sits lower than above it', () => {
   const s = box(20, 14), r = resolveRoom(s), up = runCalc(s, r, 'camera').values.height, down = runCalc(setCalc(s, 'camera', { mount: 'below' }), r, 'camera').values.height;
-  assert.ok(down < 40 * IN && up > down + 0.5);
+  assert.ok(up > down + 0.5);
 });
 test('placed items replace the automatic layout, survive saving, follow walls, and can be reset', () => {
   let s = box(20, 14), r = resolveRoom(s); const b = r.bounds, mid = [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];

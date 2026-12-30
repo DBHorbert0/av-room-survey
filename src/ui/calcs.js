@@ -13,6 +13,9 @@ import { formatArea, formatFtIn, parseNumber } from '../model/units.js';
 export function calcViews(ui) {
   const { $, esc, dialog, lengthBoxes, readOr, actions, change, survey, room } = ui;
 
+  // Above the display, the display's height is the one to set. Otherwise it is the lens.
+  const high = c => (c.result.link === 'above' ? c.result.display.bottom : c.values.height);
+
   function draw(box) {
     if (document.body.dataset.view !== 'calcs') { box.innerHTML = ''; return; } // worked out only when shown
     const s = survey(), r = room(), area = r.listeningArea, layers = layersOf(s), all = r.walls.length ? runAll(s, r) : null, sheet = new Sheet({ w: 340, h: 300 }, 'Equipment plan'), open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.more));
@@ -23,7 +26,8 @@ export function calcViews(ui) {
         const c = runCalc(s, r, kind), t = calcText(c), plan = !t.error && (kind !== 'table' || c.result.spots), v = c.values;
         return `<div class="calc"><h3>${esc(t.title)}</h3>${t.error ? `<p class="bad">${esc(t.error)}</p>` : `<p class="big">${esc(t.headline)}</p>${plan ? toSvg(coverageSheet(r, c)) : ''}
           ${kind === 'camera' ? `<div class="chips" role="group" aria-label="Camera position"><button data-mount="above" aria-pressed="${v.mount === 'above'}">Above display</button><button data-mount="below" aria-pressed="${v.mount === 'below'}">Below display</button></div>
-            <label class="field">Horizontal field of view: <b id="c-fov-text">${v.hfov} degrees</b><input type="range" id="c-fov" min="30" max="140" step="5" value="${v.hfov}"></label>` : ''}
+            <label class="field">Horizontal field of view: <b id="c-fov-text">${v.hfov} degrees</b><input type="range" id="c-fov" min="30" max="140" step="5" value="${v.hfov}"></label>
+            <label class="field">${c.result.link === 'above' ? 'Bottom of the display, the camera follows' : c.result.link ? 'Lens height, the display follows' : 'Lens height'}: <b id="c-high-text">${esc(formatFtIn(high(c)))}</b><input type="range" id="c-high" min="12" max="96" step="1" value="${Math.round(high(c) / 0.0254)}"></label>` : ''}
           <dl>${t.rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
           ${t.warnings.length ? `<ul class="bad">${t.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
           ${kind === 'display' ? `<details data-more="others"${open.has('others') ? ' open' : ''}><summary>Compare all methods</summary><dl>${c.result.others.map(o => `<dt>${esc(o.name)}</dt><dd>${Math.round(o.diagonal / 0.0254)}" minimum${o.classIn ? `, ${o.classIn}" panel` : ', larger than a 110" panel'}</dd>`).join('')}</dl></details>` : ''}
@@ -41,6 +45,11 @@ export function calcViews(ui) {
       $('c-fov').oninput = e => { $('c-fov-text').textContent = `${e.target.value} degrees`; };
       $('c-fov').onchange = e => change(setCalc(survey(), 'camera', { hfov: +e.target.value === 80 ? null : +e.target.value }));
     }
+    if ($('c-high')) {
+      const kind = runCalc(s, r, 'camera').result.link === 'above' ? ['display', 'imageBottom'] : ['camera', 'height'];
+      $('c-high').oninput = e => { $('c-high-text').textContent = formatFtIn(e.target.value * 0.0254); };
+      $('c-high').onchange = e => change(setCalc(survey(), kind[0], { [kind[1]]: e.target.value * 0.0254 }));
+    }
     if (area) $('c-clear').onclick = () => change(setArea(survey(), room(), null), 'The calculators now use the whole room. Undo brings the area back.');
     box.querySelectorAll('[data-inputs]').forEach(b => { b.onclick = () => inputs(b.dataset.inputs); });
     box.querySelectorAll('[data-print]').forEach(b => { b.onchange = () => change(setInReport(survey(), b.dataset.print, b.checked)); });
@@ -51,7 +60,7 @@ export function calcViews(ui) {
     const s = survey(), own = draft ?? s.calcs?.[kind] ?? {}, c = runCalc(draft ? setCalc(s, kind, draft) : s, room(), kind), v = c.values;
     const shown = CALC_INPUTS[kind].filter(i => !i.when || i.when(v));
     const more = shown.filter(i => i.advanced);
-    const hint = i => (i.auto ? (own[i.key] == null ? (c.why[i.key] ? `From the survey: ${c.why[i.key]}.` : 'Not in the survey.') : 'Entered by you. Empty it to use the survey.') : '');
+    const hint = i => (i.auto ? (own[i.key] == null ? (c.why[i.key] ? `Worked out for you: ${c.why[i.key]}.` : 'Not in the survey.') : 'Entered by you. Empty it to have it worked out.') : '');
     const field = i => {
       const id = `k-${i.key}`;
       if (i.type === 'length') return `${lengthBoxes(id, i.label, v[i.key])}${hint(i) ? `<p>${esc(hint(i))}</p>` : ''}`;
@@ -72,7 +81,7 @@ export function calcViews(ui) {
           if (n != null && !(n >= i.min && n <= i.max)) throw new Error(`${i.label}: enter a number from ${i.min} to ${i.max.toLocaleString('en-US')}.`);
           next[i.key] = n == null || n === i.default || (own[i.key] == null && n === was[i.key]) ? null : n;
         } else {
-          const m = readOr(id, i.label.toLowerCase(), { zero: ['imageBottom', 'seatSetback', 'along', 'low'].includes(i.key), blank: null });
+          const m = readOr(id, i.label.toLowerCase(), { zero: ['imageBottom', 'seatSetback', 'along', 'low', 'gap'].includes(i.key), blank: null });
           // A box left as it was shown stays tied to the survey or the default.
           next[i.key] = m == null || (own[i.key] == null && was[i.key] != null && Math.abs(m - was[i.key]) < 0.0017) ? null : m;
         }

@@ -37,7 +37,7 @@ export const CALC_INPUTS = {
     { key: 'along', type: 'length', label: 'Left corner of that wall to the middle of the display', auto: true },
     { key: 'farthest', type: 'length', label: 'Farthest viewer', auto: true },
     { key: 'roomDepth', type: 'length', label: 'Room depth from the display wall', auto: true, when: only('method', 'legrand') },
-    { key: 'imageBottom', type: 'length', label: 'Floor to bottom of image', default: 40 * 0.0254 },
+    { key: 'imageBottom', type: 'length', label: 'Floor to bottom of image', auto: true },
     { key: 'eyeHeight', type: 'length', label: 'Seated eye height', default: 4 * FT },
   ],
   speakers: [
@@ -68,7 +68,8 @@ export const CALC_INPUTS = {
     { key: 'wallId', type: 'wall', label: 'Camera wall', auto: true },
     { key: 'along', type: 'length', label: 'Left corner of that wall to the camera', auto: true },
     { key: 'mount', type: 'choice', label: 'Camera position', default: 'above', options: [['above', 'Above the display'], ['below', 'Below the display']] },
-    { key: 'height', type: 'length', label: 'Lens height above floor', auto: true, advanced: true },
+    { key: 'height', type: 'length', label: 'Lens height above floor', auto: true },
+    { key: 'gap', type: 'length', label: 'Middle of the lens to the edge of the image', default: 4 * 0.0254 },
     { key: 'tilt', type: 'choice', label: 'Tilt', default: 'auto', advanced: true, options: [['auto', 'Best tilt, worked out for me'], ...Array.from({ length: 23 }, (_, i) => 10 - i * 2.5).map(t => [t, t ? `${Math.abs(t)} degrees ${t > 0 ? 'up' : 'down'}` : 'Level'])] },
     { key: 'pan', type: 'choice', label: 'Aim', default: 0, advanced: true, options: [['auto', 'At the middle of the area'], [0, 'Straight out from the wall'], ...[10, 20, 30, 40, 50, 60].flatMap(p => [[-p, `${p} degrees toward the left corner`], [p, `${p} degrees toward the right corner`]])] },
     { key: 'headTop', type: 'length', label: 'Highest point to show, top of head', default: 4.75 * FT, advanced: true },

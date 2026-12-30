@@ -42,7 +42,8 @@ const TEXT = {
         ['Farthest viewer', `${ft(v.farthest)}${c.why.farthest ? `, ${c.why.farthest}` : ', entered'}`],
         ['This size reaches', `${ft(r.farthestForChosen)}${v.method === 'legrand' ? ' of room depth' : ''}`],
         ['Display wall', `Wall ${r.wall.label}, center ${ft(v.along)} from left corner${guess}`],
-        ['Closest seat allowed', `${ft(r.closestViewer)}, for a top edge at ${ft(v.imageBottom + r.chosen.height)}`],
+        ['Closest seat allowed', `${ft(r.closestViewer)}, for a top edge at ${ft(r.top)}`],
+        ['Image height on the wall', `${ft(r.imageBottom)} to ${ft(r.top)} above floor${r.shared.link === 'below' ? ', set by the camera below it' : ''}`],
         ...(s ? [
           ['Front seats', s.nearShare >= 0.995 ? `OK, nearest is ${ft(s.nearest)}` : `Too close: nearest is ${ft(s.nearest)}`],
           ['Side seats', s.sideShare >= 0.995 ? `OK, widest angle ${Math.round(s.widestAngle)} degrees` : `${pct(s.sideShare)} of the area is within 60 degrees`],
@@ -50,7 +51,7 @@ const TEXT = {
       ],
       notes: [
         `${METHODS[v.method].name}: ${METHODS[v.method].basis}.`,
-        `Seated eye height ${ft(v.eyeHeight)}, image bottom ${ft(v.imageBottom)}. Limits: 30 degrees up to the top of the image, 60 degrees to the side (AVIXA 2016).`,
+        `Seated eye height ${ft(v.eyeHeight)}, image bottom ${ft(r.imageBottom)}. Limits: 30 degrees up to the top of the image, 60 degrees to the side (AVIXA 2016).`,
         ...(L ? [`Lumens = room light x contrast x area / gain / ${v.derate} (AVIXA). Room light ${v.ambientFc} foot-candles on the screen, gain ${v.gain}. Measure the room light at the screen with the projector off: it changes the answer most.`] : []),
         ...(D ? ['Pitch rules are from Planar and AVIXA. Round the size to whole LED cabinets. LED brightness is not calculated.'] : []),
         ...(r.tech === 'panel' ? ['Image shape is 16:9.'] : []),
@@ -67,7 +68,8 @@ const TEXT = {
         ['Field of view', `${v.hfov} degrees wide, ${Math.round(r.verticalFov)} high`],
         ['Width needed here', r.neededHfov == null ? 'No lens can do it: part of the area is beside or behind the camera' : `${Math.ceil(r.neededHfov - 0.01)} degrees`],
         ['Camera', `Wall ${r.wall.label}, ${ft(v.along)} from left corner${c.why.along ? `, ${c.why.along}` : ''}`],
-        ['Lens height', `${ft(v.height)}${c.why.height ? `, ${c.why.height}` : ''}`], ['Aim and tilt', `${aim(r.pan)}, ${tilt}${v.tilt === 'auto' ? ' (best tilt)' : ''}`],
+        ['Lens height', `${ft(v.height)}${c.why.height ? `, ${c.why.height}` : ''}`],
+        ...(r.display ? [['Display', `${ft(r.display.bottom)} to ${ft(r.display.top)} above floor${r.link === 'below' ? ', set by the camera' : ''}`]] : []), ['Aim and tilt', `${aim(r.pan)}, ${tilt}${v.tilt === 'auto' ? ' (best tilt)' : ''}`],
         ['Detail at the back', r.density == null ? '-' : `${Math.round(r.density * 0.3048)} pixels per foot, a face about ${Math.round(r.facePixels)} pixels wide`],
       ],
       notes: [

@@ -7,7 +7,13 @@ import { REPORT_KEYS } from './calc-inputs.js';
 
 /** changes: { field: value }; null goes back to the default or to the survey's own value. */
 export const setCalc = (survey, kind, changes) => edit(survey, s => {
-  const c = s.calcs ??= {}, own = { ...c[kind], ...changes };
+  const c = s.calcs ??= {}, own = { ...c[kind], ...changes }, was = c[kind] ?? {};
+  // With the camera below the display one height sets the other, so the last one entered wins.
+  const d = kind === 'display' ? own : c.display, cam = kind === 'camera' ? own : c.camera;
+  if (cam?.mount === 'below' && d && (!cam.wallId || !d.wallId || cam.wallId === d.wallId)) {
+    if (kind === 'camera' && own.height != null && own.height !== was.height) delete d.imageBottom;
+    if (kind === 'display' && own.imageBottom != null && own.imageBottom !== was.imageBottom) delete cam.height;
+  }
   for (const [k, v] of Object.entries(own)) if (v == null) delete own[k];
   c[kind] = own;
 });

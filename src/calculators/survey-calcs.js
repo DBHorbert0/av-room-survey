@@ -67,6 +67,23 @@ function displaySpot(survey, room, wallId) {
   return { wall, along: wall.length / 2, why: wallId ? 'middle of the wall' : 'the longest wall, a guess' };
 }
 
+// Starting heights when nothing is entered. Assumptions, not from a standard.
+const IMAGE_BOTTOM = 40 * 0.0254, LENS_BELOW = 42 * 0.0254;
+
+/**
+ * The display and a camera in line with it share the wall. Above: the display sets the lens height.
+ * Below: the lens sets the bottom of the image, unless only the image height was entered.
+ * -> { link: 'above' | 'below' | null, bottom, lens (below only), why }
+ */
+function sharedWall(survey, room, wall, along, width) {
+  const cam = survey.calcs?.camera ?? {}, typed = survey.calcs?.display?.imageBottom ?? null, gap = cam.gap ?? 4 * 0.0254;
+  const other = room.walls.some(w => w.id === cam.wallId) && cam.wallId !== wall.id;
+  const link = other || Math.abs((cam.along ?? along) - along) > width / 2 + 0.05 ? null : cam.mount === 'below' ? 'below' : 'above';
+  if (link !== 'below') return { link, gap, bottom: typed ?? IMAGE_BOTTOM, why: 'a usual starting height' };
+  const lens = cam.height ?? (typed != null ? Math.max(0.3, typed - gap) : LENS_BELOW);
+  return { link, gap, lens, bottom: Math.max(typed ?? 0, lens + gap), why: 'just above the camera' };
+}
+
 const RUN = {
   display(survey, room, v, fill, out) {
     const spot = displaySpot(survey, room, room.walls.some(w => w.id === v.wallId) ? v.wallId : null);
@@ -81,13 +98,17 @@ const RUN = {
     const depth = Math.max(...room.walls.flatMap(x => [x.a, x.b]).map(p => local(p).out));
     fill('roomDepth', depth > 0.01 ? depth : v.farthest, 'the deepest point of the room, square to the display wall');
     const panel = v.tech === 'panel', aspect = panel ? 16 / 9 : v.aspect;
-    const base = { ratio: v.ratio, elementHeightPct: v.elementHeightPct, verticalPixels: v.verticalPixels, desktopIn: v.desktopIn, imageBottom: v.imageBottom, eyeHeight: v.eyeHeight, aspect };
+    const base = { ratio: v.ratio, elementHeightPct: v.elementHeightPct, verticalPixels: v.verticalPixels, desktopIn: v.desktopIn, imageBottom: 0, eyeHeight: v.eyeHeight, aspect };
     const sized = (mode, more) => sizeDisplay({ mode, farthestViewer: mode === 'legrand' ? v.roomDepth : v.farthest, ...base, ...more });
     if (!panel) fill('diagonalIn', Math.ceil(sized(v.method).minimum.diagonal / 0.0254 - 0.01), 'the smallest that works');
-    const size = sized(v.method, { panelIn: panel ? v.panelIn : v.diagonalIn });
+    const use = { panelIn: panel ? v.panelIn : v.diagonalIn }, shared = sharedWall(survey, room, w, v.along, sized(v.method, use).chosen.width);
+    const typed = v.imageBottom, bottom = shared.bottom;
+    fill('imageBottom', bottom, shared.why);
+    const size = sized(v.method, { ...use, imageBottom: bottom });
     const warnings = size.warnings.filter(t => (panel && v.panelIn == null) || !/Larger than/.test(t));
     if (!size.bigEnough) warnings.push('The size picked is smaller than this method asks for.');
-    if (v.imageBottom + size.chosen.height > room.ceilingHeight) warnings.push('The image would run past the ceiling at this mounting height.');
+    if (bottom + size.chosen.height > room.ceilingHeight) warnings.push('The image would run past the ceiling at this mounting height.');
+    if (typed != null && bottom > typed + 0.003) warnings.push(`The image is raised to ${formatFtIn(bottom)} so the camera fits below it.`);
     if (size.chosen.width > w.length) warnings.push('The image is wider than the wall.');
     const seen = out.area.drawn ? checkSeats({ seats, imageWidth: size.chosen.width, closest: size.closestViewer }) : null;
     let light = null, led = null;
@@ -103,7 +124,7 @@ const RUN = {
       if (led.pitch == null) warnings.push(`This needs a pitch finer than 0.6 mm. ${led.limit === 'pixels' ? 'Use a larger image or a lower resolution.' : 'Move the nearest viewers back.'}`);
     }
     return {
-      ...size, tech: v.tech, warnings, light, led, wall: w, center: c, far: out.from.farthest === 'survey' ? far.p : null, seats: seen,
+      ...size, imageBottom: bottom, top: bottom + size.chosen.height, shared, tech: v.tech, warnings, light, led, wall: w, center: c, far: out.from.farthest === 'survey' ? far.p : null, seats: seen,
       others: Object.keys(METHODS).map(mode => { const r = sized(mode); return { mode, name: METHODS[mode].name, diagonal: r.minimum.diagonal, classIn: r.classIn }; }),
       // How far the image in use reaches by every method. depth: measured square to the wall, not from the center.
       reaches: [...[4, 6, 8].map(ratio => ({ key: `ratio${ratio}`, label: `${ratio}x`, reach: size.chosen.height * ratio })),
@@ -114,8 +135,9 @@ const RUN = {
     const own = runCalc(survey, room, 'display'), d = own.result, given = room.walls.find(w => w.id === v.wallId), same = d && (!given || given === d.wall);
     const spot = same ? { wall: d.wall, along: (d.center[0] - d.wall.a[0]) * d.wall.u[0] + (d.center[1] - d.wall.a[1]) * d.wall.u[1], why: 'in line with the display' } : displaySpot(survey, room, given?.id);
     fill('wallId', spot.wall.id, spot.why); fill('along', spot.along, spot.why);
-    const low = v.mount === 'below', edge = same ? own.values.imageBottom + (low ? -0.1 : d.chosen.height + 0.1) : (low ? 3 : 6) * 0.3048;
-    fill('height', Math.max(0.3, Math.min(edge, room.ceilingHeight - 0.1)), same ? `just ${v.mount} the display` : `a guess, ${low ? 3 : 6} ft`);
+    const low = v.mount === 'below', link = same ? d.shared.link : null;
+    if (low) fill('height', d?.shared.lens ?? LENS_BELOW, link && own.from.imageBottom === 'entered' ? 'just below the display' : 'a usual starting height');
+    else fill('height', Math.max(0.3, Math.min(same ? d.top + v.gap : 6 * 0.3048, room.ceilingHeight - 0.05)), same ? 'just above the display' : 'a guess, 6 ft');
     const w = spot.wall, c = [w.a[0] + w.u[0] * v.along, w.a[1] + w.u[1] * v.along];
     const local = p => { const q = sub(p, c); return { p, side: q[0] * w.u[0] + q[1] * w.u[1], out: -(q[0] * w.out[0] + q[1] * w.out[1]) }; };
     const seats = out.area.points.map(local), mean = k => out.area.grid.reduce((s, p) => s + p[k], 0) / out.area.grid.length, mid = local([mean(0), mean(1)]);
@@ -124,7 +146,9 @@ const RUN = {
     const warnings = [];
     if (v.hfov > 100) warnings.push('Very wide lenses distort. Check the edge seats against the maker\'s own coverage drawing.');
     if (v.height > room.ceilingHeight) warnings.push('The camera is above the ceiling.');
-    return { ...r, pan, warnings, wall: w, center: c, drawn: out.area.drawn };
+    if (link === 'above' && v.height < d.top + 0.02) warnings.push(`The camera is in front of the image, which reaches ${formatFtIn(d.top)}. Lower the display, use a smaller one, or put the camera below it.`);
+    if (link === 'below' && d.top > room.ceilingHeight) warnings.push('At this lens height the display above it runs past the ceiling.');
+    return { ...r, pan, warnings, link, display: link && { bottom: d.imageBottom, top: d.top }, wall: w, center: c, drawn: out.area.drawn };
   },
   speakers(survey, room, v, fill, out) {
     fill('speakerHeight', room.ceilingHeight, 'the ceiling height');

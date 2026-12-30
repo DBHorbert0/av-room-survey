@@ -36,6 +36,8 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - Display size starts on the 4/6/8 rule at 6x, because content is rarely known at survey time. It gives the same size as DISCAS basic at 3% text (4x equals 2%, 8x equals 4%). The other methods are in the same list. The 30 degree video view was removed on 2026-12-30.
 - The Legrand method (screen diagonal = half the room depth) copies legrandscreencalculator.com, read 2026-12-30. It uses room depth, not the farthest seat.
 - Projector lumens = room light x contrast x area / gain / derating (AVIXA), and never under 15 foot-lamberts (Legrand). LED pitch uses the comfortable distance published by Planar and AVIXA. Sources are in `src/calculators/screens.js`.
+- Camera and display heights are linked when they share a wall and line up. Above: the display sets the lens height. Below: the lens sets the bottom of the image, and the last height entered wins. Starting values (assumptions): image bottom 40 inches, lens 42 inches when below, 4 inches from lens to image.
+- Snapping (`src/model/snap.js`): items line up with other equipment, table centers and the middle of the room, then keep even spacing, then sit in 6 inch steps from the nearest wall. Walls more than about 2 degrees off the longest wall's directions are ignored.
 - Items placed by hand on the plan replace the automatic layout for that kind, and are stored against the walls like the listening area.
 - Ceiling arrays: talkers within 13 ft, mouth to microphone. Shure and Sennheiser allow 16 ft; Sennheiser, Cisco, Biamp and Q-SYS prefer 10 to 13 ft.
 - Table microphones: 1.5 m radius to a talker 1 ft back from the edge (Cisco), and at most 8 ft between microphones (Biamp).
