@@ -24,6 +24,8 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - Scanned values show to 1/2", entered values to 1/8". A plus-minus sign marks anything not verified.
 - Walls that reach the scanned ceiling (within 6") follow the ceiling height.
 - The plan is turned so walls sit square to the page. Up is not north.
+- A closet or niche scanned as its own walls counts as part of the room: the outline and floor area go around both. The wall between them is lettered last and seen from the larger side.
+- A scan is reported as partial when a stretch of wall over 12" leads nowhere outside the closed part. A wall scanned beyond the room, such as in a hallway, triggers this too.
 - Drawings pick the largest standard scale that fits Letter or Tabloid.
 
 - Site items carry a tag that is never shifted when another item is removed, so notes made on site stay right.
@@ -42,8 +44,10 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - A picture taken from inside the app may not also be in the phone's photo library.
 - Photos are cut down to 1800 pixels on the long side, and the location stored in them is dropped.
 - One "measured on site" tick covers all the lengths of a site item.
-- The RoomTrace reader was checked against one real export (one rectangular room, no windows). Windows, several rooms and uneven ceilings are untested. RoomTrace's JSON has no furniture or displays; its USDZ adds them (below). The Apple reader was checked against one public sample file only.
-- Short wall pieces (under 12") that run out of the room at a corner are left out of a RoomTrace import and listed in the notes.
+- The RoomTrace reader was checked against two real exports. Several rooms and uneven ceilings are untested. RoomTrace's JSON has no furniture or displays; its USDZ adds them (below). The Apple reader was checked against one public sample file only.
+- Short wall pieces (under 12") that run out of the room at a corner are left out of a RoomTrace import and listed in the notes. So are short dead-end pieces that lie along a longer wall (within about 1").
+- Walls keep the letters and left-to-right direction they got on import. A survey file saved before av-survey-9 from a room with a closet can have walls the wrong way round; import the scan again to correct it.
+- Dimension lines on the plan can cross where an angled wall meets a closet from outside.
 - Not confirmed on an iPhone or iPad. Tested in Chromium at phone and tablet sizes.
 - Curved walls are drawn straight. Door swing is not drawn, because scans do not give it.
 - Heights along a sloped or stepped wall top are drawn but not dimensioned.

@@ -47,6 +47,14 @@ export const roomtrace = {
       walls = walls.filter(w => !stubs.includes(w));
       notes.push(`Left out ${stubs.length === 1 ? 'a short wall piece' : `${stubs.length} short wall pieces`} outside the room (${stubs.map(w => formatFtIn(w.width)).join(', ')}). Check that corner on site.`);
     }
+    // The same stretch of wall reported twice: a short piece lying along a longer wall.
+    const along = (p, x) => { const d = [p[0] - x.a[0], p[1] - x.a[1]], t = d[0] * x.axis[0] + d[1] * x.axis[1]; return t > -TOUCH && t < dist(x.a, x.b) + TOUCH && Math.abs(d[0] * x.axis[1] - d[1] * x.axis[0]) < TOUCH; };
+    const twice = walls.filter(w => w.width < LEFTOVER && !used.has(w.id) && [w.a, w.b].some(p => deadEnd(w, p))
+      && walls.some(x => x.width > w.width * 2 && along(w.a, x) && along(w.b, x)));
+    if (twice.length) {
+      walls = walls.filter(w => !twice.includes(w));
+      notes.push(`Left out ${twice.length === 1 ? 'a short wall piece' : `${twice.length} short wall pieces`} (${twice.map(w => formatFtIn(w.width)).join(', ')}) lying along a longer wall. The scan listed that stretch twice.`);
+    }
 
     const openings = [['door', room.doors], ['window', room.windows], ['opening', room.openings]].flatMap(([kind, items]) => list(items).flatMap(o => {
       const width = m(o?.width), height = m(o?.height), wall = walls.find(w => w.id === o?.wallID), along = m(o?.offsetFromWallStart);

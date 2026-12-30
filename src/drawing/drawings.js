@@ -2,6 +2,7 @@
 import { Sheet, INK, GREY, LIGHT, GREEN, RED, WHITE, textWidth, fit } from './sheet.js';
 import { formatFtIn, formatArea, M_PER_FT } from '../model/units.js';
 import { valueOf, statusOf } from '../model/dimension.js';
+import { insideWalls } from '../model/geometry.js';
 import { resolveRoom } from '../model/resolve.js';
 import { listDimensions } from '../model/list.js';
 
@@ -124,16 +125,26 @@ function planSheet(survey, room, size) {
   for (const w of room.walls) {
     const at = x => P([w.a[0] + w.u[0] * x, w.a[1] + w.u[1] * x]), tk = w.thickness * m, has = w.openings.length > 0;
     if (has) openingChain(s, w, at, w.out, tk + 15, tk + 3);
-    dimLine(s, at(0), at(w.length), w.out, tk + (has ? 36 : 17), dimText(w.dims.width, w.length), { ...flags(w.dims.width, `walls/${w.id}/width`), gap: tk + 3 });
-    // Wall letter: keep clear of opening tags and furniture where possible.
-    const taken = f => {
+    // The far side of a divider is a closet, with little room to spare: its total is on the elevation and the schedule.
+    if (!(has && w.divider)) dimLine(s, at(0), at(w.length), w.out, tk + (has ? 36 : 17), dimText(w.dims.width, w.length), { ...flags(w.dims.width, `walls/${w.id}/width`), gap: tk + 3 });
+    // Wall letter: the spot along the wall with the least in the way.
+    const clutter = f => {
       const x = w.length * f, q = [w.a[0] + w.u[0] * x - w.out[0] * 14 / m, w.a[1] + w.u[1] * x - w.out[1] * 14 / m], r = 9 / m;
-      return w.openings.some(o => o.x0 - r < x && o.x1 + r > x) || room.objects.some(o => {
+      const from = (v, t = 0) => { const y = Math.max(0, Math.min(v.length, (q[0] - v.a[0]) * v.u[0] + (q[1] - v.a[1]) * v.u[1])); return Math.hypot(q[0] - v.a[0] - v.u[0] * y - v.out[0] * t, q[1] - v.a[1] - v.u[1] * y - v.out[1] * t); };
+      let n = 0;
+      for (const o of w.openings) { if (Math.abs((o.x0 + o.x1) / 2 - x) < 16 / m) n += 8; if (o.x0 - r < x && o.x1 + r > x) n += 2; }
+      for (const v of room.walls) if (v !== w) {
+        const t = v.thickness + (v.openings.length ? 15 : 17) / m, inBand = d => from(v, d) < r + 4 / m;
+        if (from(v) < r || from(v, v.thickness) < r) n += 6;
+        if (inBand(t) || (v.openings.length && !v.divider && inBand(t + 21 / m))) n += 3; // its dimension lines
+      }
+      if (room.objects.some(o => {
         const d = [q[0] - o.center[0], q[1] - o.center[1]];
         return Math.abs(d[0] * o.axis[0] + d[1] * o.axis[1]) < o.width / 2 + r && Math.abs(d[1] * o.axis[0] - d[0] * o.axis[1]) < o.depth / 2 + r;
-      });
+      })) n += 1;
+      return n;
     };
-    const x = w.length * ([0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88].find(f => !taken(f)) ?? 0.5);
+    const x = w.length * [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88].map(f => [clutter(f), f]).reduce((p, q) => (q[0] < p[0] ? q : p))[1];
     const c = at(x), r = 7;
     const q = [c[0] - w.out[0] * 14, c[1] - w.out[1] * 14];
     s.circle(q[0], q[1], r, { fill: WHITE, w: 0.8 });
@@ -157,13 +168,12 @@ function labelSpot(room) {
   let best = [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2], score = -Infinity;
   for (let i = 1; i < 20; i++) for (let j = 1; j < 20; j++) {
     const p = [b.minX + (b.maxX - b.minX) * i / 20, b.minZ + (b.maxZ - b.minZ) * j / 20];
-    let inside = false, d = Infinity;
+    if (!insideWalls(p, room.edges)) continue;
+    let d = Infinity;
     for (const { a, b: q } of room.walls) {
-      if ((a[1] > p[1]) !== (q[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (q[1] - a[1]) * (q[0] - a[0])) inside = !inside;
       const v = [q[0] - a[0], q[1] - a[1]], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * v[0] + (p[1] - a[1]) * v[1]) / (v[0] ** 2 + v[1] ** 2)));
       d = Math.min(d, Math.hypot(p[0] - a[0] - v[0] * t, (p[1] - a[1] - v[1] * t) * 2));
     }
-    if (!inside) continue;
     for (const o of room.objects) {
       const dx = Math.abs((p[0] - o.center[0]) * o.axis[0] + (p[1] - o.center[1]) * o.axis[1]) - o.width / 2;
       const dz = Math.abs((p[1] - o.center[1]) * o.axis[0] - (p[0] - o.center[0]) * o.axis[1]) - o.depth / 2;

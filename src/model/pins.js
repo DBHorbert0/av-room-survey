@@ -59,7 +59,7 @@ export function resolvePins(survey, room) {
     const top = wall && p.place === 'wall' ? wall.height : room.ceilingHeight;
     let problem = null;
     if (wall && along > wall.length + 0.02) problem = `${p.label} is ${formatFtIn(along)} along wall ${wall.label}, which is only ${formatFtIn(wall.length)} long.`;
-    else if (point && away > 0.02 && room.closed && !insideWalls(point, room.walls)) problem = `${p.label} is outside the room outline.`;
+    else if (point && away > 0.02 && room.closed && !insideWalls(point, room.edges)) problem = `${p.label} is outside the room outline.`;
     // The ceiling itself may sit higher than the scan says, for example an open deck.
     else if (p.kind !== 'ceiling' && height > top + 0.02) problem = `${p.label} is ${formatFtIn(height)} up, above the ${formatFtIn(top)} ${p.place === 'wall' ? 'wall' : 'ceiling'}.`;
     return { ...p, wall, point, problem };

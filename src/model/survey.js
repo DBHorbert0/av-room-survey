@@ -1,11 +1,12 @@
 // The survey file: creation, validation, and edits. No interface code.
 // See DATA-MODEL.md for the full description.
 import { scanned, entered, valueOf } from './dimension.js';
-import { sub, len, cross, follow, insideWalls, cluster, traceLoops } from './geometry.js';
+import { sub, len, cross, follow, insideWalls, cluster, traceOutline } from './geometry.js';
 import { PIN_KINDS, PIN_PLACES } from './pin-kinds.js';
 
 export const SCHEMA = 'avsurvey.survey';
 export const SCHEMA_VERSION = 1;
+export const STUB = 0.3; // a dead-end piece shorter than this says nothing about missing walls
 export const DEFAULT_THICKNESS = 0.12; // drawn only; scans do not measure it
 
 let counter = 0;
@@ -45,11 +46,14 @@ export function buildSurvey({ walls, openings = [], objects = [], source, info =
   });
   // Orient each wall so it runs left to right as seen from inside the room.
   const mid = built.reduce((m, x) => [m[0] + x.p[0] / built.length, m[1] + x.p[2] / built.length], [0, 0]);
+  const raw = built.map(({ w, a, b }) => ({ id: w.id, a, b }));
+  const { inward: known, dividers } = traceOutline(raw, cluster(raw));
+  const edge = built.filter(x => !dividers.has(x.w.id)).map(({ a, b }) => ({ a, b }));
   if (!oriented) for (const x of built) {
     const m = [x.p[0], x.p[2]], n = [-x.u[1], x.u[0]], e = 0.05;
-    const plus = insideWalls([m[0] + n[0] * e, m[1] + n[1] * e], built);
-    const minus = insideWalls([m[0] - n[0] * e, m[1] - n[1] * e], built);
-    const inward = plus !== minus ? plus : cross(x.u, sub(mid, m)) >= 0;
+    const plus = insideWalls([m[0] + n[0] * e, m[1] + n[1] * e], edge);
+    const minus = insideWalls([m[0] - n[0] * e, m[1] - n[1] * e], edge);
+    const inward = known.get(x.w.id) ?? (plus !== minus ? plus : cross(x.u, sub(mid, m)) >= 0);
     if (!inward) { x.flipped = true; x.u = [-x.u[0], -x.u[1]]; [x.a, x.b] = [x.b, x.a]; }
   }
 
@@ -134,20 +138,11 @@ export function addScanObjects(survey, scan) {
   }))) };
 }
 
-/** A, B, C ... clockwise from the top-left of the plan; walls outside a loop follow. */
+/** A, B, C ... clockwise around the outline from the top-left of the plan, then columns, then walls inside the room. */
 export function labelWalls(room) {
-  const ends = wallEnds(room), { nodeOf } = cluster(ends);
-  const loops = traceLoops(ends, nodeOf);
-  loops.sort((p, q) => Math.abs(q.area) - Math.abs(p.area));
-  const order = [];
-  for (const loop of loops) {
-    let ids = loop.walls;
-    const start = ids.reduce((b, id, i) => {
-      const e = ends.find(w => w.id === id), k = e.a[0] + e.a[1];
-      return k < b.k - 1e-6 ? { k, i } : b;
-    }, { k: Infinity, i: 0 }).i;
-    order.push(...ids.slice(start), ...ids.slice(0, start));
-  }
+  const ends = wallEnds(room), { loops } = traceOutline(ends, cluster(ends), { tees: !room.chain });
+  loops.sort((p, q) => (q.area > 0) - (p.area > 0) || Math.abs(q.area) - Math.abs(p.area));
+  const order = [...new Set(loops.flatMap(l => l.walls))];
   for (const w of room.walls) if (!order.includes(w.id)) order.push(w.id);
   order.forEach((id, i) => { room.walls.find(w => w.id === id).label = letters(i); });
   room.walls.sort((p, q) => order.indexOf(p.id) - order.indexOf(q.id));
@@ -310,7 +305,10 @@ export function findGap(room) {
   const ends = wallEnds(room), { nodes, nodeOf } = cluster(ends);
   const uses = nodes.map(() => 0);
   for (const e of ends) { uses[nodeOf(e.id, 'a')]++; uses[nodeOf(e.id, 'b')]++; }
-  const loose = uses.flatMap((n, i) => (n === 1 ? [i] : []));
+  let loose = uses.flatMap((n, i) => (n === 1 ? [i] : []));
+  // A short dead-end piece is no sign of a gap when longer walls end loose as well.
+  const short = i => ends.some(e => len(sub(e.b, e.a)) < STUB && (nodeOf(e.id, 'a') === i || nodeOf(e.id, 'b') === i));
+  if (loose.length > 2) loose = loose.filter(i => !short(i));
   if (loose.length !== 2) return null;
   // From the loose right-hand end of one wall to the loose left-hand end of another.
   const from = loose.find(i => ends.some(e => nodeOf(e.id, 'b') === i));

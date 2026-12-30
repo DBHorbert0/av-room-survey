@@ -2,14 +2,16 @@
 // Drawings, calculators, the 3D view and AR should all read this result, never
 // the raw survey. No interface code.
 import { valueOf } from './dimension.js';
-import { wallEnds, findGap } from './survey.js';
-import { sub, len, follow, solveCorners, traceLoops } from './geometry.js';
+import { wallEnds, findGap, STUB } from './survey.js';
+import { sub, len, follow, solveCorners, traceOutline } from './geometry.js';
 import { formatFtIn } from './units.js';
 
 /**
- * -> { walls, objects, loops, closed, floorArea, ceilingHeight, bounds, warnings }
+ * -> { walls, objects, loops, closed, edges, floorArea, ceilingHeight, bounds, warnings }
  * Each wall runs a -> b, left to right as seen from inside; `out` points away
- * from the room. Opening x0/x1 are meters from the wall's left corner.
+ * from the room (from its larger side, for a wall with floor on both sides).
+ * `edges` are the outline and columns only: use them to ask if a point is in the room.
+ * Opening x0/x1 are meters from the wall's left corner.
  */
 export function resolveRoom(survey) {
   const { room } = survey, warnings = [...(survey.source.importNotes ?? [])];
@@ -62,17 +64,22 @@ export function resolveRoom(survey) {
     };
   });
 
-  const loops = traceLoops(walls, nodeOf);
-  const outline = loops.filter(l => l.area > 0), closed = outline.length > 0;
+  const { loops, dividers, outside } = traceOutline(walls, { nodes: points, nodeOf }, { tees: !room.chain });
+  for (const w of walls) w.divider = dividers.has(w.id); // floor on both sides, like the wall of a closet
   const inLoop = new Set(loops.flatMap(l => l.walls));
-  const loose = walls.filter(w => !inLoop.has(w.id));
+  const loose = walls.filter(w => !inLoop.has(w.id) && !dividers.has(w.id));
+  // A closet can close on its own while the room around it lacks a wall. Then the room's
+  // other walls are left over outside the closed part.
+  const stray = [...new Set(outside.filter(o => o.length > STUB).map(o => walls.find(w => w.id === o.id).label))];
+  const outline = loops.filter(l => l.area > 0), closed = outline.length > 0 && !stray.length;
   const gap = closed ? null : findGap(room);
   if (!closed && survey.source.kind === 'manual') warnings.push(`The room outline is not closed${gap ? `. The last wall ends ${formatFtIn(gap.length)} from where the first one starts` : ''}. Check that each length is on the right wall, or add the missing wall.`);
+  else if (!closed && outline.length) warnings.push(`The room outline is not closed. Part of it is, but wall ${stray.join(', ')} ${stray.length > 1 ? 'lead' : 'leads'} outside that part, so a wall may be missing from the scan.`);
   else if (!closed) warnings.push('The room outline is not closed. Some walls are missing from the scan.');
   else if (loose.length) warnings.push(`Not part of the room outline: wall ${loose.map(w => w.label).join(', ')}.`);
   const xs = walls.flatMap(w => [w.a[0], w.b[0]]), zs = walls.flatMap(w => [w.a[1], w.b[1]]);
   return {
-    walls, objects, loops, closed, ceilingHeight: ceiling, warnings,
+    walls, objects, loops, closed, edges: loops.flatMap(l => l.edges), ceilingHeight: ceiling, warnings,
     floorArea: closed ? loops.reduce((s, l) => s + l.area, 0) : null,
     bounds: walls.length ? { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) } : null,
   };

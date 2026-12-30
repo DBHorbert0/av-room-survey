@@ -32,9 +32,10 @@ Value used: `override` if set, else `scanned`. The scanned number is never chang
 **Typed-in rooms:** `room.chain` lists wall ids end to end, left to right seen from inside. After a length changes, every wall is laid out again from the first one, so positions always follow the lengths. Scans have no `chain`: their corners are solved from the scanned positions. `span` on a wall added to a scan is the gap it was drawn across. Files saved without `chain` are repaired when opened.
 
 ## What `resolveRoom` returns
-- `walls[]`: id, label, `a` and `b` (corners, left to right), `u` (direction), `out` (unit vector away from the room), length, height, base, thickness, profile, followsCeiling, `openings[]` with x0, x1, sill, head, width, height
+- `walls[]`: id, label, `a` and `b` (corners, left to right), `u` (direction), `out` (unit vector away from the room), length, height, base, thickness, profile, followsCeiling, divider (floor on both sides), `openings[]` with x0, x1, sill, head, width, height
 - `objects[]`: center, axis, bottom, width, depth, height
 - `closed`, `floorArea` (null if open), `ceilingHeight`, `bounds`, `loops`, `warnings[]`
+- `edges[]`: outline and column lines only. Test whether a point is in the room against these, not `walls`, which can include a wall between the room and its closet
 
 ## Pins (site items)
 id, `kind` (see `pin-kinds.js`), label (tag such as P1, never reused while a higher one exists), `place` (wall, floor, ceiling, room), `wallId` (null for room), details, followUp, and three Dimensions whose values may both be null when not measured: `along` (from the wall's left corner, seen from inside), `away` (from the wall face into the room; floor and ceiling only), `height` (above the floor).

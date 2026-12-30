@@ -55,7 +55,7 @@ function draw() {
   $('sheets').classList.toggle('tall', show === 'report');
   $('sheets').innerHTML = sheets.map(s => `<div class="sheet">${toSvg(s, photoStore.url)}</div>`).join('');
 
-  const gap = findGap(survey.room);
+  const gap = room.closed ? null : findGap(survey.room);
   $('checks').innerHTML = room.warnings.length || gap ? `<h2>Check on site</h2><ul>${room.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>`
     + (gap ? `<button id="fillgap">Add the missing wall (about ${esc(formatFtIn(gap.length))})</button>` : '') : '';
   if (gap) $('fillgap').onclick = () => change(fillGap(survey), 'Wall added. Its length is a guess until you enter it.');
