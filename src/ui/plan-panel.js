@@ -10,7 +10,7 @@ import { ZONE_TYPES, SHAPES, zoneSize, zoneDims, resizeZone } from '../model/zon
 import { TILES, ceilingGrid, offTile } from '../model/ceiling.js';
 import { calcText, zoomWords } from '../calculators/calc-text.js';
 import { SHOTS, zoomAngle, shotFrame, zoomFor } from '../calculators/shots.js';
-import { drawShot } from './shot-preview.js';
+import { drawShot, previewScene, lastShot } from './shot-preview.js';
 import { COLORS, BANDS, colorOf, zoneLabel } from '../drawing/coverage.js';
 import { formatArea, formatFtIn } from '../model/units.js';
 import { calcForm } from './calcs.js';
@@ -103,13 +103,17 @@ export function planPanel(ui, ws) {
   }
   // The zoom slider runs on a scale where each doubling takes the same distance, 0 to 1000.
   const zoomAt = (range, x) => range.most ** (x / 1000), zoomTo = (range, z) => Math.round(1000 * Math.log(z) / Math.log(range.most));
+  /** The picture sent to the far end, from where the lens is. */
+  const picture = (c, one) => `<canvas data-c="shot" role="img" aria-label="Preview of the picture sent to the far end"></canvas>
+      ${one ? `<div class="chips" role="group" aria-label="Person shown">${chip('spot', 'far', `Farthest spot, ${formatFtIn(c.result.far)}`, st.spot === 'far')}${chip('spot', 'near', `Nearest, ${formatFtIn(c.result.near)}`, st.spot === 'near')}</div>` : ''}
+      <div class="chips" role="group" aria-label="Looking at">${chip('look', 'ahead', !one ? 'People look at the display' : c.result.faces ? 'Looks at the audience' : 'Looks at the display', st.look === 'ahead')}${chip('look', 'camera', 'At the camera', st.look === 'camera')}</div>
+      <p data-c="angle">&nbsp;</p>`;
   /** What the far end sees of someone in the area, and the camera's zoom from its widest view until the picture goes soft. */
   function shotView(c) {
     const { range, zoom, shots } = c.result, wide = c.from.hfov === 'survey', share = z => Math.log(z) / Math.log(range.most) * 100;
     const part = (from, to, cls, name) => (to / from > 1.001 ? `<i class="${cls}" style="width:${(share(to) - share(from)).toFixed(1)}%">${share(to) - share(from) > 17 ? name : ''}</i>` : '');
     return `<div class="chips" role="group" aria-label="Zoom to">${[['fit', 'Fit the area', wide], ...shots.map(x => [x.shot, SHOTS[x.shot].name, !wide && st.spot === 'far' && Math.abs(zoom / x.zoom - 1) < 0.01])].map(([k, t, on]) => chip('shot', k, t, on)).join('')}</div>
-      <canvas data-c="shot" role="img" aria-label="Preview of the picture sent to the far end"></canvas>
-      <div class="chips" role="group" aria-label="Person shown">${chip('spot', 'far', `Farthest spot, ${formatFtIn(c.result.far)}`, st.spot === 'far')}${chip('spot', 'near', `Nearest, ${formatFtIn(c.result.near)}`, st.spot === 'near')}</div>
+      ${picture(c, true)}
       ${range.most > 1.001 ? `<label class="field">Zoom: <b data-c="zoom-text">${esc(zoomWords(range, zoom))}</b><input type="range" data-c="zoom" min="0" max="1000" step="1" value="${zoomTo(range, zoom)}"></label>
       <div class="zones" aria-hidden="true">${part(1, range.optical, 'opt', 'Optical')}${part(range.optical, range.clean, 'dig', 'Digital')}${part(range.clean, range.most, 'soft', 'Soft')}</div>` : '<p>This camera has no zoom.</p>'}`;
   }
@@ -126,7 +130,7 @@ export function planPanel(ui, ws) {
     const aims = zones.length > 1 ? `<div class="chips" role="group" aria-label="Aim at"><span>Aim at${v.aim ? '' : `, now ${esc((c.result?.zones ?? []).map(zoneLabel).join(' and '))}`}</span>${chip('aim', '', 'Automatic', !v.aim)}${zones.map(z => chip('aim', z.id, zoneLabel(z), v.aim === z.id)).join('')}${chip('aim', 'all', 'All', v.aim === 'all')}</div>` : '';
     const places = [...(own ? [] : [['above', 'Above display'], ['below', 'Below display']]), ['wall', 'On a wall'], ...STANDS.camera];
     return `${problem(t)}${aims}${t.error ? '' : `${mounts(c.result.link ? v.mount : STANDS.camera.some(x => x[0] === v.mount) ? v.mount : 'wall', places)}
-        ${own ? shotView(c) : slider('fov', 'Horizontal field of view', `${fov} degrees`, 30, 140, 5, fov)}
+        ${own ? shotView(c) : picture(c, false) + slider('fov', 'Horizontal field of view', `${fov} degrees`, 30, 140, 5, fov)}
         ${slider('high', own || !c.result.link ? 'Lens height' : c.result.link === 'above' ? 'Bottom of the display, the camera follows' : 'Lens height, the display follows', formatFtIn(high(c)), 12, Math.max(own ? 144 : 96, Math.floor(room.ceilingHeight / 0.0254)), 1, Math.round(high(c) / 0.0254))}`}
       <div class="tools small">${own && !zones.length ? `<button data-draw="${AIM[base]}">Draw a ${AIM[base] === 'vip' ? 'VIP' : 'presenter'} area</button>` : ''}${c.from.facing === 'entered' ? '<button data-face>Face the area</button>' : ''}${inputs(kind, own ? 'Camera specs' : undefined)}${ws.canRemove(kind) ? `<button class="danger" data-drop="${kind}">Remove</button>` : ''}</div>${details(kind, t, open)}`;
   }
@@ -207,10 +211,11 @@ export function planPanel(ui, ws) {
     click('p-grid', () => start('tiles')); click('p-center', () => change(setCeiling(survey(), room, { edge: null }))); click('p-edge', () => editEdges(room));
     each('inputs', kind => form.inputs(kind));
     each('auto', kind => change(setPlaced(survey(), room, kind, null), 'Back to the automatic layout. Undo brings your placement back.'));
-    box.querySelectorAll('.item').forEach(el => { if (el.querySelector('.inner')) wire(el, el.dataset.k, all[el.dataset.k]); });
+    box.querySelectorAll('.item').forEach(el => { if (el.querySelector('.inner')) wire(el, el.dataset.k, all, room); });
   }
   /** Connects the controls inside one display's or camera's section. */
-  function wire(el, kind, c) {
+  function wire(el, kind, all, room) {
+    const c = all[kind]; let live = null; // redraws the preview while a slider moves
     const part = name => el.querySelector(`[data-c="${name}"]`), each = (attr, fn) => el.querySelectorAll(`[data-${attr}]`).forEach(b => { b.onclick = () => fn(b.getAttribute(`data-${attr}`)); });
     const set = changes => change(setCalc(survey(), kind, changes)), { values: v, result: r } = c;
     each('content', x => set({ content: x === 'A' ? null : x })); each('aim', x => set({ aim: x || null }));
@@ -222,18 +227,21 @@ export function planPanel(ui, ws) {
       each('fit', () => set({ [key]: null }));
     }
     if (part('shot')) {
-      const frame = z => drawShot(part('shot'), { range: r.range, zoom: z, distance: r[st.spot], headTop: v.headTop, lens: v.height, shot: r.shots[0].shot, standing: baseOf(kind) === 'prescam' });
+      const own = baseOf(kind) !== 'camera', canvas = part('shot'); let scene = null;
+      const build = () => { if (scene) return; scene = previewScene(room, all, kind, { spot: st.spot, look: st.look, seen: k => ws.on('display') && !isHidden(survey(), k) }); const { down } = scene;
+        part('angle').textContent = `The lens is ${Math.abs(down) < 1.5 ? 'level with their eyes' : `${formatFtIn(Math.abs(v.height - scene.eyes))} ${down > 0 ? 'above' : 'below'} eye level and looks ${down > 0 ? 'down' : 'up'} at them by ${Math.round(Math.abs(down))} degrees`}${own ? '' : ' at the farthest seat in view'}.`; };
+      const frame = (z, draft) => { build(); drawShot(canvas, scene, own ? { draft, range: r.range, zoom: z, whole: c.from.hfov === 'survey' && z === r.zoom, shot: r.shots[0].shot } : { draft, hfov: z }); };
       const go = z => set({ hfov: z == null ? null : +zoomAngle(r.range, Math.max(1, Math.min(r.range.most, z))).toFixed(3) });
-      frame(r.zoom);
-      each('spot', k => { st.spot = k; draw(); });
-      each('shot', k => { if (k === 'fit') return go(null); const f = shotFrame(k, v.headTop); go(zoomFor(r.range, f.width, Math.hypot(r[st.spot], (f.top + f.bottom) / 2 - v.height))); });
+      live = z => frame(z, true); lastShot(canvas, kind); setTimeout(() => { if (canvas.isConnected) frame(own ? r.zoom : r.hfov); }, 40); // a drag on the plan redraws the cards many times a second
+      each('spot', k => { st.spot = k; draw(); }); each('look', k => { st.look = k; draw(); });
+      if (own) each('shot', k => { if (k === 'fit') return go(null); const f = shotFrame(k, v.headTop); go(zoomFor(r.range, f.width, Math.hypot(r[st.spot], (f.top + f.bottom) / 2 - v.height))); });
       if (part('zoom')) {
-        part('zoom').oninput = e => { const z = zoomAt(r.range, +e.target.value); part('zoom-text').textContent = zoomWords(r.range, z); frame(z); };
+        part('zoom').oninput = e => { const z = zoomAt(r.range, +e.target.value); part('zoom-text').textContent = zoomWords(r.range, z); live(z); };
         part('zoom').onchange = e => go(zoomAt(r.range, +e.target.value));
       }
     }
     if (part('fov')) {
-      part('fov').oninput = e => { part('fov-text').textContent = `${e.target.value} degrees`; };
+      part('fov').oninput = e => { part('fov-text').textContent = `${e.target.value} degrees`; live?.(+e.target.value); };
       part('fov').onchange = e => set({ hfov: +e.target.value === 80 ? null : +e.target.value });
     }
     if (part('high')) { // the camera above a display has no height of its own to set: the display's sets it

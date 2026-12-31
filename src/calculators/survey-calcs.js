@@ -233,7 +233,7 @@ function aimedCamera(kind) {
     // Several cameras share several areas out in order, until someone picks. With one area they all aim at it.
     const mine = every.filter(z => z.zone.id === v.aim), shared = team.length > 1 && every.length > 1 && v.aim !== 'all' ? every.filter((_, i) => (every.length >= team.length ? i % team.length === turn0 : i === turn0 % every.length)) : every;
     const targets = mine.length ? mine : shared;
-    out.area = null; // its own areas, not the seating
+    const out0 = out.area; out.area = null; // its own areas, not the seating
     if (!targets.length) throw new RangeError(`Draw a ${vip ? 'VIP' : 'presenter'} area for this camera to aim at`);
     const pts = targets.flatMap(z => z.points), rim = targets.flatMap(z => z.zone.outline), mid = middle(pts), given = room.walls.find(w => w.id === v.wallId);
     const main = runCalc(survey, room, 'camera'), m = main.result?.wall.mount ? null : main.result, free = isFree(survey, id);
@@ -269,7 +269,7 @@ function aimedCamera(kind) {
     const fit = Math.ceil(hi * 1.1);
     fill('hfov', hold(fit), 'to fit the area');
     const hfov = hold(v.hfov), zoom = Math.max(1, angleZoom(range, hfov)), r = see(pts.map(local), hfov), warnings = [];
-    const away = [...pts, ...rim].map(p => len(sub(p, c))), near = Math.min(...away), far = Math.max(...away);
+    const ends = [...pts, ...rim], away = ends.map(p => len(sub(p, c))), near = Math.min(...away), far = Math.max(...away);
     const shots = (vip ? ['medium'] : ['full', 'medium']).map(k => checkShot(range, k, v.headTop, { near, far, lens: v.height }));
     for (const x of shots) {
       const name = x.shot === 'full' ? 'full shot' : 'medium close-up';
@@ -277,7 +277,7 @@ function aimedCamera(kind) {
       if (x.how === 'soft') warnings.push(`${vip || x.shot === 'full' ? 'Fails: a' : 'A'} ${name} at the far side needs ${x.zoom.toFixed(1)}x zoom. This camera reaches it up to ${formatFtIn(x.reach)} away${range.digital > 1 ? ', counting digital zoom' : ''}.`);
     }
     if (v.height > room.ceilingHeight) warnings.push('The camera is above the ceiling.');
-    return { ...r, density: r.density && r.density * Math.min(1, realPixels(range, zoom) / OUTPUT), hfov, zoom, range, shots, near, far, holds: fit <= v.wide, pan, warnings, wall, center: c, zones: targets.map(z => z.zone) };
+    return { ...r, density: r.density && r.density * Math.min(1, realPixels(range, zoom) / OUTPUT), hfov, zoom, range, shots, near, far, nearAt: ends[away.indexOf(near)], farAt: ends[away.indexOf(far)], faces: vip ? null : middle(out0.grid), holds: fit <= v.wide, pan, warnings, wall, center: c, zones: targets.map(z => z.zone) };
   };
 }
 
@@ -375,7 +375,8 @@ const RUN = {
       const own = z.points.map(local), one = viewArea({ seats: own, height: v.height, headTop: v.headTop, low: v.low, hfov: v.hfov, pan, tilt: r.tilt, pixels: v.pixels });
       return { zone: z.zone, seen: one.seen, density: one.density };
     });
-    return { ...r, people: seats.length, hfov: v.hfov, pan, vips, warnings, link, holds, display: link && { bottom: d.imageBottom, top: d.top }, wall: w, center: c, drawn: out.area.drawn };
+    const lost = new Set(r.missed), kept = lost.size < seats.length ? seats.filter(s => !lost.has(s)) : seats, dist = kept.map(s => Math.hypot(s.side, s.out)), near = Math.min(...dist), far = Math.max(...dist); // of the seats in view
+    return { ...r, near, far, nearAt: kept[dist.indexOf(near)].p, farAt: kept[dist.indexOf(far)].p, people: seats.length, hfov: v.hfov, pan, vips, warnings, link, holds, display: link && { bottom: d.imageBottom, top: d.top }, wall: w, center: c, drawn: out.area.drawn };
   },
   speakers(survey, room, v, fill, out) {
     fill('speakerHeight', room.ceilingHeight, 'the ceiling height');
