@@ -9,6 +9,13 @@ export const planAxis = walls => [...walls].sort((a, b) => b.length - a.length)[
 /** Changes between plan points and distances along and across the main direction. */
 const frame = u => { const v = [-u[1], u[0]]; return { to: p => [dot(p, u), dot(p, v)], from: q => [u[0] * q[0] + v[0] * q[1], u[1] * q[0] + v[1] * q[1]] }; };
 
+/** Directions for drawing on the plan: across the page, then down it, square to the longest wall. */
+export function planFrame(walls) {
+  let u = planAxis(walls);
+  if (Math.abs(u[0]) < Math.abs(u[1])) u = [-u[1], u[0]];
+  return { u: u[0] < 0 ? [-u[0], -u[1]] : u, ...frame(u[0] < 0 ? [-u[0], -u[1]] : u) };
+}
+
 /** Nearest wall each way from q in direction k, counting only walls square to it. -> [low, high], null where there is none */
 function sides(q, k, walls) {
   const out = [null, null], o = 1 - k;
@@ -23,6 +30,17 @@ function sides(q, k, walls) {
 }
 const nearestSide = (s, x) => (s[0] == null ? s[1] : s[1] == null ? s[0] : x - s[0] <= s[1] - x ? s[0] : s[1]);
 const closest = (list, x, tolerance) => list.filter(c => Math.abs(c.at - x) <= tolerance).sort((a, b) => Math.abs(a.at - x) - Math.abs(b.at - x))[0];
+
+/** Puts the corner of an area on a wall that is close, else a round distance from the nearest one, or from the opposite corner. */
+export function snapCorner(p, { walls, from = null, tolerance = 0.15, step = SNAP_STEP }) {
+  const f = frame(planAxis(walls)), W = walls.map(w => [f.to(w.a), f.to(w.b)]), q = f.to(p), base = from && f.to(from), out = [...q];
+  for (const k of [0, 1]) {
+    const w = nearestSide(sides(q, k, W), q[k]);
+    if (w != null && Math.abs(q[k] - w) <= tolerance) out[k] = w;
+    else if (base || w != null) { const o = base ? base[k] : w; out[k] = o + Math.round((q[k] - o) / step) * step; }
+  }
+  return f.from(out);
+}
 
 /**
  * p: where the item was dragged to. items: other equipment. marks: points to line up with only, such as table centers.

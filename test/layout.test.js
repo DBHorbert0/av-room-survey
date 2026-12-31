@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { projectorLight, ledPitch } from '../src/calculators/screens.js';
 import { runCalc, runAll } from '../src/calculators/survey-calcs.js';
 import { calcText } from '../src/calculators/calc-text.js';
-import { setCalc, setPlaced, setArea, setInReport, setLayers } from '../src/model/calcs.js';
+import { setCalc, setPlaced, setInReport, setShown } from '../src/model/calcs.js';
 import { LAYERS, METHOD_LAYERS } from '../src/model/calc-inputs.js';
 import { readSurvey, surveyFromSegments, setDim, addObject } from '../src/model/survey.js';
 import { resolveRoom } from '../src/model/resolve.js';
@@ -75,7 +75,7 @@ test('each method reaches as far as its own sizing says', () => {
   const s = setCalc(box(24, 18), 'display', { panelIn: 86 }), r = resolveRoom(s), all = runAll(s, r);
   const h = all.display.result.chosen.height; near(all.display.result.reaches.find(m => m.key === 'ratio8').reach, h * 8);
   near(all.display.result.reaches.find(m => m.key === 'legrand').reach / IN, 172, 0.01);
-  assert.equal(planKey(all, [...LAYERS, ...METHOD_LAYERS]).filter(k => METHOD_LAYERS.includes(k.key)).length, 7);
+  assert.equal(planKey(all, [...LAYERS, ...METHOD_LAYERS], r).filter(k => METHOD_LAYERS.includes(k.key)).length, 7);
 });
 test('a survey saved with the 30 degree view or one typed table still opens', () => {
   const s = box(20, 14); s.calcs = { display: { method: 'angle' }, table: { tableLength: 3, tableWidth: 1 } };
@@ -83,7 +83,7 @@ test('a survey saved with the 30 degree view or one typed table still opens', ()
   assert.throws(() => readSurvey({ ...structuredClone(s), calcs: { placed: { speakers: [[1]] } } }), /damaged/);
 });
 test('the equipment plan prints in the report, with its overlays', () => {
-  const s = setLayers(setInReport(sampleSurvey(), 'plan', true), [...LAYERS, ...METHOD_LAYERS]);
+  const s = setShown(setInReport(sampleSurvey(), 'plan', true), [...LAYERS, ...METHOD_LAYERS]);
   const words = reportSet(s).sheets.flatMap(x => x.items).filter(i => i.t === 'text').map(i => i.s);
   assert.ok(words.includes('Equipment plan')); assert.ok(words.some(t => /^6x: this display reaches/.test(t)));
 });

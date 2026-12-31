@@ -209,11 +209,11 @@ function calcPages(f, survey, room) {
   paragraph(f, 'Preliminary sizing from the dimensions in this report. Check it against the final product data.', { size: 8.5, color: SOFT });
   for (const kind of kinds) {
     if (kind === 'plan') {
-      const all = runAll(survey, room), layers = survey.calcs.layers ?? LAYERS, H = 330;
+      const all = runAll(survey, room), layers = survey.calcs.shown?.length ? survey.calcs.shown : LAYERS.filter(k => k !== 'tiles'), H = 330; // nothing shown: print everything
       f.need(H + 60);
       f.s.text(M, f.y + 7, 'Equipment plan', left({ size: 11, bold: true })); f.y += 18;
       drawPlan(f.s, { x: M, y: f.y, w: W, h: H }, room, all, layers); f.y += H + 8;
-      const key = planKey(all, layers), at = (i, dx) => M + (i % 2) * W / 2 + dx;
+      const key = planKey(all, layers, room), at = (i, dx) => M + (i % 2) * W / 2 + dx;
       key.forEach((k, i) => { const y = f.y + Math.floor(i / 2) * 13 + 5; f.s.line(at(i, 0), y, at(i, 16), y, { stroke: k.color, w: 2.5 }); f.s.text(at(i, 22), y, k.text, left({ size: 8.5 })); });
       f.y += Math.ceil(key.length / 2) * 13 + 6;
       paragraph(f, INTENT, { size: 8.5, color: SOFT }); f.y += 8;

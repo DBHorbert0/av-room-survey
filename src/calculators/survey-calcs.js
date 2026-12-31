@@ -3,8 +3,9 @@
 import { CALC_INPUTS } from '../model/calc-inputs.js';
 import { formatFtIn } from '../model/units.js';
 import { insideWalls, sub, len } from '../model/geometry.js';
+import { inZone, loopEdges } from '../model/zones.js';
 import { sizeDisplay, checkSeats, heightPerDistance, METHODS } from './display.js';
-import { viewArea } from './camera.js';
+import { viewArea, RECOGNIZE } from './camera.js';
 import { tableMics } from './microphones.js';
 import { projectorLight, ledPitch } from './screens.js';
 import { sampleArea, speakersInArea, arraysInArea, speakersAt, arraysAt } from './area.js';
@@ -22,7 +23,7 @@ export function runCalc(survey, room, kind) {
   const fill = (key, value, text) => { if (values[key] == null && value != null) values[key] = value; if (from[key] === 'survey') why[key] = text; };
   try {
     if (!room.walls.length) throw new RangeError('Add walls to the room first');
-    if (kind !== 'table') out.area = areaOf(room, values.whole);
+    if (kind !== 'table') out.area = areaOf(room, values.whole, kind === 'arrays' ? 'talk' : 'listen');
     out.result = RUN[kind](survey, room, values, fill, out);
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
@@ -31,22 +32,36 @@ export function runCalc(survey, room, kind) {
   return out;
 }
 
+const middle = pts => [0, 1].map(k => (Math.min(...pts.map(p => p[k])) + Math.max(...pts.map(p => p[k]))) / 2);
+const gapTo = (p, list) => Math.min(...list.map(q => len(sub(p, q))));
+const farthestFrom = (pts, list) => (list.length ? Math.max(...pts.map(p => gapTo(p, list))) : null);
+const shareWithin = (pts, list, r) => pts.filter(p => list.length && gapTo(p, list) <= r + 1e-6).length / pts.length;
 const along = (a, b, n = 12) => Array.from({ length: n + 1 }, (_, i) => [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n]);
 
-/** drawn: whether it is the area someone drew. boxed: the outline is open, so the overall rectangle stands in for it. */
-export function areaOf(room, whole = false) {
-  const poly = whole ? null : room.listeningArea, b = room.bounds, boxed = !room.closed;
+/**
+ * The part of the room one calculator counts. use: 'listen' (attendees and VIPs) or 'talk' (presenters too).
+ * Without attendee areas the whole room counts as seating, less presenter and exclusion areas.
+ * drawn: whether attendee areas were drawn. boxed: the outline is open, so the overall rectangle stands in for it.
+ * vips, presenters: [{ zone, points }], sampled on their own.
+ */
+export function areaOf(room, whole = false, use = 'listen') {
+  const b = room.bounds, boxed = !room.closed, zones = type => room.zones.filter(z => z.type === type);
   const inRoom = p => (boxed ? p[0] >= b.minX && p[0] <= b.maxX && p[1] >= b.minZ && p[1] <= b.maxZ : insideWalls(p, room.edges));
+  const out = zones('exclude'), seated = whole ? [] : zones('attendee'), drawn = seated.length > 0, vip = zones('vip'), presenter = zones('presenter');
+  const counted = [...(drawn ? [...seated, ...vip] : []), ...(use === 'talk' ? presenter : [])], notSeats = p => !drawn && use !== 'talk' && presenter.some(z => inZone(p, z)) && !vip.some(z => inZone(p, z));
+  const free = p => inRoom(p) && !out.some(z => inZone(p, z));
+  const inside = drawn ? p => free(p) && counted.some(z => inZone(p, z)) : p => free(p) && !notSeats(p);
   const corners = [[b.minX, b.minZ], [b.maxX, b.minZ], [b.maxX, b.maxZ], [b.minX, b.maxZ]];
-  const loop = pts => pts.map((a, i) => ({ a, b: pts[(i + 1) % pts.length] }));
-  const edges = boxed ? loop(corners) : room.edges, drawn = poly && loop(poly), rim = edges.flatMap(e => along(e.a, e.b));
-  const inside = poly ? p => insideWalls(p, drawn) && inRoom(p) : inRoom;
-  const cut = (k, lo, hi) => { const v = poly.map(p => p[k]); return [Math.max(lo, Math.min(...v)), Math.min(hi, Math.max(...v))]; };
-  let box = b;
-  if (poly) { const [minX, maxX] = cut(0, b.minX, b.maxX), [minZ, maxZ] = cut(1, b.minZ, b.maxZ); box = { minX, maxX, minZ, maxZ }; }
-  if (box.maxX <= box.minX || box.maxZ <= box.minZ) throw new RangeError('The listening area is outside the room. Draw it again');
-  const area = sampleArea(box, inside, poly ? [...poly.filter(inRoom), ...rim.filter(p => insideWalls(p, drawn))] : rim);
-  return Object.assign(area, { drawn: !!poly, boxed, outline: poly ?? null });
+  const rim = (boxed ? loopEdges(corners) : room.edges).flatMap(e => along(e.a, e.b)), clear = p => !out.some(z => inZone(p, z));
+  const sample = (list, within) => {
+    const pts = list.flatMap(z => z.outline), cut = (k, lo, hi) => { const v = pts.map(p => p[k]); return [Math.max(lo, Math.min(...v)), Math.min(hi, Math.max(...v))]; };
+    const [minX, maxX] = cut(0, b.minX, b.maxX), [minZ, maxZ] = cut(1, b.minZ, b.maxZ);
+    if (maxX <= minX || maxZ <= minZ) throw new RangeError('The areas drawn are outside the room. Move or draw them again');
+    return sampleArea({ minX, maxX, minZ, maxZ }, within, [...pts.filter(free), ...rim.filter(p => clear(p) && list.some(z => inZone(p, z)))]);
+  };
+  const area = drawn ? sample(counted, inside) : sampleArea(b, inside, rim.filter(p => clear(p) && !notSeats(p)));
+  const each = list => list.flatMap(zone => { try { return [{ zone, points: sample([zone], p => free(p) && inZone(p, zone)).points }]; } catch (e) { if (e instanceof RangeError) return []; throw e; } });
+  return Object.assign(area, { drawn, boxed, less: out.length > 0, vips: each(vip), presenters: each(presenter) });
 }
 
 export const nearestWall = (room, p) => room.walls.map(w => {
@@ -119,7 +134,7 @@ const RUN = {
       if (light.throw > depth) warnings.push('The throw distance is longer than the room.');
     }
     if (v.tech === 'dvled') {
-      fill('nearest', Math.max(0.3, seen ? seen.nearest : size.closestViewer), seen ? 'nearest point of the area drawn' : 'the closest seat allowed. Draw the seating area for the real one');
+      fill('nearest', Math.max(0.3, seen ? seen.nearest : size.closestViewer), seen ? 'nearest point of the area drawn' : 'the closest seat allowed. Draw an attendee area for the real one');
       led = ledPitch({ ...size.chosen, nearest: v.nearest, rule: v.pitchRule, columns: v.columns });
       if (led.pitch == null) warnings.push(`This needs a pitch finer than 0.6 mm. ${led.limit === 'pixels' ? 'Use a larger image or a lower resolution.' : 'Move the nearest viewers back.'}`);
     }
@@ -148,21 +163,30 @@ const RUN = {
     if (v.height > room.ceilingHeight) warnings.push('The camera is above the ceiling.');
     if (link === 'above' && v.height < d.top + 0.02) warnings.push(`The camera is in front of the image, which reaches ${formatFtIn(d.top)}. Lower the display, use a smaller one, or put the camera below it.`);
     if (link === 'below' && d.top > room.ceilingHeight) warnings.push('At this lens height the display above it runs past the ceiling.');
-    return { ...r, pan, warnings, link, display: link && { bottom: d.imageBottom, top: d.top }, wall: w, center: c, drawn: out.area.drawn };
+    const vips = out.area.vips.map(z => {
+      const own = z.points.map(local), one = viewArea({ seats: own, height: v.height, headTop: v.headTop, low: v.low, hfov: v.hfov, pan, tilt: r.tilt, pixels: v.pixels });
+      return { zone: z.zone, seen: one.seen, density: one.density, zoom: one.density ? RECOGNIZE / one.density : null };
+    });
+    return { ...r, pan, vips, warnings, link, display: link && { bottom: d.imageBottom, top: d.top }, wall: w, center: c, drawn: out.area.drawn };
   },
   speakers(survey, room, v, fill, out) {
     fill('speakerHeight', room.ceilingHeight, 'the ceiling height');
     if (v.speakerHeight <= v.earHeight) throw new RangeError('The speakers must be above the listeners');
-    return room.placed.speakers ? { ...speakersAt(out.area, room.placed.speakers, v), placed: true } : speakersInArea(out.area, v);
+    const r = room.placed.speakers ? { ...speakersAt(out.area, room.placed.speakers, v), placed: true } : speakersInArea(out.area, { ...v, focus: out.area.vips.map(z => middle(z.points)) });
+    return { ...r, vips: out.area.vips.map(z => ({ zone: z.zone, covered: shareWithin(z.points, r.positions, r.diameter / 2), nearest: farthestFrom([middle(z.points)], r.positions) })) };
   },
   arrays(survey, room, v, fill, out) {
     fill('micHeight', room.ceilingHeight, 'the ceiling height');
-    return room.placed.arrays ? { ...arraysAt(out.area, room.placed.arrays, v), placed: true } : arraysInArea(out.area, v);
+    const r = room.placed.arrays ? { ...arraysAt(out.area, room.placed.arrays, v), placed: true } : arraysInArea(out.area, v);
+    const each = list => list.map(z => { const flat = farthestFrom(z.points, r.positions); return { zone: z.zone, farthest: flat == null ? null : Math.hypot(flat, r.drop) }; });
+    const vips = each(out.area.vips), warnings = [...r.warnings];
+    if (vips.some(z => !(z.farthest <= v.vipDistance + 0.005))) warnings.push(`A VIP seat is more than ${formatFtIn(v.vipDistance)} from a ceiling microphone. Move one closer or add one.`);
+    return { ...r, warnings, vips, presenters: each(out.area.presenters) };
   },
   table(survey, room, v) {
     const placed = room.placed.table, warnings = new Set();
     // Anything under about 22 inches is a coffee or side table.
-    let tables = room.objects.filter(o => o.kind === 'table' && o.height > 0.55).map(o => ({ o, tableLength: Math.max(o.width, o.depth), tableWidth: Math.min(o.width, o.depth) })).sort((p, q) => q.tableLength * q.tableWidth - p.tableLength * p.tableWidth);
+    let tables = room.objects.filter(o => o.kind === 'table' && o.height > 0.55 && !room.zones.some(z => z.type === 'exclude' && inZone(o.center, z))).map(o => ({ o, tableLength: Math.max(o.width, o.depth), tableWidth: Math.min(o.width, o.depth) })).sort((p, q) => q.tableLength * q.tableWidth - p.tableLength * p.tableWidth);
     if (v.which === 'largest') tables = tables.slice(0, 1);
     if (v.which === 'own') {
       if (!v.tableLength || !v.tableWidth) throw new RangeError('Enter the table length and width');
@@ -188,4 +212,4 @@ const RUN = {
 };
 
 /** Every calculator on one plan: { display, speakers, arrays, table, camera }. */
-export const runAll = (survey, room) => Object.fromEntries(Object.keys(CALC_INPUTS).map(kind => [kind, runCalc(survey, room, kind)]));
+export const runAll = (survey, room, kinds = Object.keys(CALC_INPUTS)) => Object.fromEntries(kinds.map(kind => [kind, runCalc(survey, room, kind)]));

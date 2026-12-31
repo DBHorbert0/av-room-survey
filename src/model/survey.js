@@ -218,7 +218,7 @@ function relay(room, calcs) {
     o.position = [x, o.position[1], z];
   }
   const shift = list => list.map(p => follow(p, kept, moved));
-  if (calcs?.area) calcs.area = shift(calcs.area);
+  for (const z of calcs?.zones ?? []) z.points = shift(z.points);
   for (const k of Object.keys(calcs?.placed ?? {})) calcs.placed[k] = shift(calcs.placed[k]);
 }
 

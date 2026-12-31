@@ -1,14 +1,16 @@
 // The inputs each calculator takes: how they are asked for, checked and defaulted. No interface code.
 // advanced: shown under Advanced in the form.
 // auto: used when empty, read from the survey. default: a starting value, in meters for lengths. type 'number' keeps its own unit.
+import { zoneProblem } from './zones.js';
+import { ceilingProblem } from './ceiling.js';
 const FT = 0.3048;
-const area = { key: 'whole', type: 'choice', label: 'Area to use', options: [[false, 'The area drawn on the plan'], [true, 'The whole room']], default: false };
+const area = { key: 'whole', type: 'choice', label: 'Area to use', options: [[false, 'The areas drawn on the plan'], [true, 'The whole room']], default: false };
 const only = (key, value) => v => v[key] === value;
 
 // Items that can be placed on the plan by hand. far is the farthest viewer, a single point.
 export const PLACED = ['speakers', 'arrays', 'table', 'far'];
 // What the overall plan can show. The methods are drawn as how far the display in use reaches.
-export const LAYERS = ['area', 'display', 'speakers', 'arrays', 'table', 'camera'];
+export const LAYERS = ['area', 'display', 'speakers', 'arrays', 'table', 'camera', 'tiles'];
 export const METHOD_LAYERS = ['ratio4', 'ratio6', 'ratio8', 'bdm', 'adm', 'desktop', 'legrand'];
 export const REPORT_KEYS = ['plan', 'display', 'speakers', 'arrays', 'table', 'camera'];
 
@@ -53,6 +55,7 @@ export const CALC_INPUTS = {
     { key: 'micHeight', type: 'length', label: 'Microphone height above floor', auto: true },
     { key: 'mouthHeight', type: 'length', label: 'Talker mouth height', default: 4 * FT },
     { key: 'maxTalkerDistance', type: 'length', label: 'Farthest talker allowed, mouth to microphone', default: 13 * FT },
+    { key: 'vipDistance', type: 'length', label: 'Farthest VIP talker wanted, mouth to microphone', default: 10 * FT },
   ],
   table: [
     { key: 'which', type: 'choice', label: 'Tables', default: 'all', options: [['all', 'Every table in the survey'], ['largest', 'The largest table only'], ['own', 'A table size I enter']] },
@@ -82,9 +85,16 @@ export function calcProblem(c, walls) {
   if (c == null) return null;
   if (typeof c !== 'object' || Array.isArray(c)) return 'calculator settings';
   const num = x => typeof x === 'number' && Number.isFinite(x);
-  if (c.area != null && !(Array.isArray(c.area) && c.area.length > 2 && c.area.every(p => Array.isArray(p) && p.length === 2 && p.every(num)))) return 'listening area';
+  if (c.area != null) { // one area, from before there were kinds of area
+    if (!(Array.isArray(c.area) && c.area.length > 2)) return 'listening area';
+    c.zones ??= [{ id: 'z1', type: 'attendee', shape: 'free', points: c.area }];
+    delete c.area;
+  }
+  delete c.layers; // every plan starts empty since av-survey-14
+  const wrong = (c.zones != null && zoneProblem(c.zones)) || ceilingProblem(c.ceiling);
+  if (wrong) return wrong;
   if (c.report != null && !(Array.isArray(c.report) && c.report.every(k => REPORT_KEYS.includes(k)))) return 'calculator list';
-  if (c.layers != null && !(Array.isArray(c.layers) && c.layers.every(k => typeof k === 'string'))) return 'plan layers';
+  if (c.shown != null && !(Array.isArray(c.shown) && c.shown.every(k => typeof k === 'string'))) return 'plan layers';
   if (c.placed != null) {
     if (typeof c.placed !== 'object' || Array.isArray(c.placed)) return 'placed items';
     for (const [k, list] of Object.entries(c.placed)) if (!PLACED.includes(k) || !Array.isArray(list) || !list.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) return 'placed items';

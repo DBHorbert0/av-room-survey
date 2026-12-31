@@ -1,4 +1,4 @@
-// What a survey keeps for the calculators: the listening area, the inputs someone changed, and
+// What a survey keeps for the calculators: the areas drawn, the inputs someone changed, and
 // which results go in the report. Results are worked out again each time, so they always match
 // the room. No interface code.
 import { edit, wallEnds } from './survey.js';
@@ -24,14 +24,21 @@ export const setInReport = (survey, kind, on) => edit(survey, s => {
 });
 
 /**
- * Keeps an area drawn on the final plan. Like furniture it is stored against the walls as scanned,
- * so it moves with them when a length is corrected. points: [x, z] on the resolved plan, or null.
+ * Areas are drawn on the final plan. Like furniture they are stored against the walls as scanned,
+ * so they move with them when a length is corrected.
  */
-export const setArea = (survey, room, points) => edit(survey, s => {
-  const c = s.calcs ??= {};
-  if (!points) { delete c.area; return; }
-  c.area = toRaw(s, room, simplify(points, 0.04));
+export const addZone = (survey, room, zone) => edit(survey, s => {
+  const list = (s.calcs ??= {}).zones ??= [], id = `z${Math.max(0, ...list.map(z => +z.id.slice(1) || 0)) + 1}`;
+  list.push({ ...zone, id, points: toRaw(s, room, zone.shape === 'free' ? simplify(zone.points, 0.04) : zone.points) });
 });
+/** changes: any of type, name, shape, points, radius. points are on the final plan. */
+export const setZone = (survey, room, id, changes) => edit(survey, s => {
+  const z = s.calcs.zones.find(x => x.id === id);
+  Object.assign(z, changes, changes.points ? { points: toRaw(s, room, changes.points) } : {});
+  if (!z.name) delete z.name;
+});
+export const removeZones = (survey, ids) => edit(survey, s => { s.calcs.zones = s.calcs.zones.filter(z => !ids.includes(z.id)); });
+export const setCeiling = (survey, changes) => edit(survey, s => { const c = s.calcs ??= {}; c.ceiling = { tile: '2x2', ...c.ceiling, ...changes }; });
 
 /** Points on the resolved plan -> stored points, against the walls as scanned. */
 function toRaw(s, room, points) {
@@ -49,7 +56,7 @@ export const setPlaced = (survey, room, kind, points) => edit(survey, s => {
   if (points) placed[kind] = toRaw(s, room, points); else delete placed[kind];
   if (kind === 'far' && points && c.display) delete c.display.farthest; // the point now says how far
 });
-export const setLayers = (survey, layers) => edit(survey, s => { (s.calcs ??= {}).layers = layers; });
+export const setShown = (survey, shown) => edit(survey, s => { (s.calcs ??= {}).shown = shown; });
 
 /** Drops points of a hand-drawn line that sit within `tolerance` of the line without them. */
 export function simplify(pts, tolerance) {
@@ -65,4 +72,3 @@ export function simplify(pts, tolerance) {
   return [0, ...keep(0, pts.length - 1), pts.length - 1].map(i => pts[i]);
 }
 
-export const areaSize = pts => Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);

@@ -16,7 +16,7 @@ export function sampleArea(bounds, inside, rim = []) {
     const p = [minX + (i + 0.5) * w / nx, minZ + (j + 0.5) * d / nz];
     if (inside(p)) grid.push(p);
   }
-  if (!grid.length) throw new RangeError('The listening area is outside the room. Draw it again');
+  if (!grid.length) throw new RangeError('No part of the area is inside the room. Move or draw it again');
   const points = [...grid, ...rim], xs = points.map((p) => p[0]), zs = points.map((p) => p[1]);
   return { points, grid, inside, size: grid.length * (w / nx) * (d / nz), bounds: { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) } };
 }
@@ -40,8 +40,9 @@ function place(area, nx, nz, hex) {
   });
 }
 /** Takes out places the rest can do without, so a slanted or round edge does not add extras. */
-function prune(list, ok) {
+function prune(list, ok, keep = []) {
   for (let i = list.length - 1; i >= 0 && list.length > 1; i--) {
+    if (keep.includes(list[i])) continue;
     const rest = list.filter((_, k) => k !== i);
     if (ok(rest)) list = rest;
   }
@@ -50,7 +51,7 @@ function prune(list, ok) {
 const covered = (points, list, r) => points.filter((p) => nearest(p, list)[1] <= (r + 1e-6) ** 2).length / points.length;
 const n = (len, max) => Math.max(1, Math.ceil(len / max - 1e-6));
 
-export function speakersInArea(area, { speakerHeight, earHeight = SPK.earHeight, coverageAngle = SPK.coverageAngle, pattern = SPK.pattern, density = SPK.density }) {
+export function speakersInArea(area, { speakerHeight, earHeight = SPK.earHeight, coverageAngle = SPK.coverageAngle, pattern = SPK.pattern, density = SPK.density, focus = [] }) {
   const diameter = coverageDiameter({ speakerHeight, earHeight, coverageAngle }), s = maxSpacing(diameter, pattern, density), r = diameter / 2;
   const { minX, maxX, minZ, maxZ } = area.bounds, hex = pattern === 'hex';
   const nx0 = n(maxX - minX, s), nz0 = n(maxZ - minZ, hex ? s * Math.sqrt(3) / 2 : s);
@@ -64,8 +65,11 @@ export function speakersInArea(area, { speakerHeight, earHeight = SPK.earHeight,
     if (!best || share > best.covered + 1e-9) best = { positions, covered: share, spacingX: (maxX - minX) / nx, spacingZ: (maxZ - minZ) / nz, columns: nx, rows: nz };
     if (density === 'edge' || share >= 0.99) break;
   }
+  // Someone important sits near the middle of a speaker's coverage, where it is most even.
+  const kept = focus.filter((p) => area.inside(p) && nearest(p, best.positions)[1] > (r / 2) ** 2);
+  best.positions = [...best.positions, ...kept];
   if (density === 'minimum' && best.covered >= 0.99 && best.positions.length < 150) {
-    best.positions = prune(best.positions, (list) => covered(area.points, list, r) >= best.covered - 0.001);
+    best.positions = prune(best.positions, (list) => covered(area.points, list, r) >= best.covered - 0.001, kept);
     best.covered = covered(area.points, best.positions, r);
   }
   const warnings = [], [levelGainDb, levelVariationDb] = LEVEL_TABLE[pattern][density];

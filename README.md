@@ -38,6 +38,10 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - Projector lumens = room light x contrast x area / gain / derating (AVIXA), and never under 15 foot-lamberts (Legrand). LED pitch uses the comfortable distance published by Planar and AVIXA. Sources are in `src/calculators/screens.js`.
 - Camera and display heights are linked when they share a wall and line up. Above: the display sets the lens height. Below: the lens sets the bottom of the image, and the last height entered wins. Starting values (assumptions): image bottom 40 inches, lens 42 inches when below, 4 inches from lens to image.
 - Snapping (`src/model/snap.js`): items line up with other equipment, table centers and the middle of the room, then keep even spacing, then sit in 6 inch steps from the nearest wall. Walls more than about 2 degrees off the longest wall's directions are ignored.
+- Calculators and item placement share one plan (`src/ui/workspace.js`, with the list in `plan-panel.js`). Everything starts hidden. Finished changes save at once and Undo covers them, but not what is shown or hidden.
+- Areas: attendee and VIP areas are listeners, talkers and viewers. Presenter areas count for ceiling microphones only. Exclusions come out of everything. Without an attendee area the whole room is seating.
+- VIP: the automatic layout keeps a speaker within half a coverage radius of the middle, a warning shows when a VIP talker is over 10 ft from a ceiling microphone (the low end of what makers prefer), and the camera lists the zoom that gives 38 pixels per foot. These are choices, not standards.
+- Ceiling grid: assumed centered with the widest edge tiles until edge tiles are entered or the grid is moved. With tiles showing and Snap on, ceiling items land mid-tile. Roadmap: read the grid and ceiling items from a scan of our own.
 - Items placed by hand on the plan replace the automatic layout for that kind, and are stored against the walls like the listening area.
 - Ceiling arrays: talkers within 13 ft, mouth to microphone. Shure and Sennheiser allow 16 ft; Sennheiser, Cisco, Biamp and Q-SYS prefer 10 to 13 ft.
 - Table microphones: 1.5 m radius to a talker 1 ft back from the edge (Cisco), and at most 8 ft between microphones (Biamp).
@@ -50,7 +54,7 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - One survey file holds one room.
 
 ## Known limits
-- Calculators: the camera view ignores lens distortion and people blocking each other. One listening area per survey. Flat panels are 16:9, LED brightness and cabinet sizes are not calculated, and view over the heads in front is not checked. The 2016 DISCAS examples were checked, not the 2026 edition. The desktop rule comes from a projector maker. Tables under about 22 inches high get no microphones.
+- Calculators: the camera view ignores lens distortion and people blocking each other. Flat panels are 16:9, LED brightness and cabinet sizes are not calculated, and view over the heads in front is not checked. The 2016 DISCAS examples were checked, not the 2026 edition. The desktop rule comes from a projector maker. Tables under about 22 inches high get no microphones.
 - Speaker and microphone layouts are geometry, not acoustic prediction, and do not avoid lights, ducts or tiles.
 - Site items show in the report only, not on the plan or elevation drawings.
 - Photos are kept in browser storage on the device, which Safari can clear. The saved survey file is the lasting copy.
