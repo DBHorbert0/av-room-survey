@@ -5,7 +5,7 @@ import { baseOf, siblings, itemName, contentOf } from '../model/kinds.js';
 import { formatFtIn } from '../model/units.js';
 import { mountOf, isFree, stand, angleOf } from '../model/mounts.js';
 import { insideWalls, sub, len } from '../model/geometry.js';
-import { inZone, loopEdges } from '../model/zones.js';
+import { inZone, loopEdges, zoneBorder } from '../model/zones.js';
 import { tileSpot, apart } from '../model/ceiling.js';
 import { sizeDisplay, imageFromDiagonal, checkSeats, heightPerDistance, METHODS } from './display.js';
 import { viewArea } from './camera.js';
@@ -60,7 +60,8 @@ const along = (a, b, n = 12) => Array.from({ length: n + 1 }, (_, i) => [a[0] + 
  * The part of the room one calculator counts. use: 'listen' (attendees and VIPs) or 'talk' (presenters too).
  * Without attendee areas the whole room counts as seating, less presenter and exclusion areas.
  * drawn: whether attendee areas were drawn. boxed: the outline is open, so the overall rectangle stands in for it.
- * vips, presenters: [{ zone, points }], sampled on their own.
+ * points: all of it. flags: those of them that count when coverage is judged, see judged().
+ * vips, presenters: [{ zone, points, flags }], sampled on their own.
  */
 export function areaOf(room, whole = false, use = 'listen') {
   let had = areas.get(room);
@@ -68,25 +69,17 @@ export function areaOf(room, whole = false, use = 'listen') {
   return had[`${whole} ${use}`] ??= findArea(room, whole, use);
 }
 const areas = new WeakMap();
+/** How close to its own edge a gap in coverage is let go. VIP areas start without. */
+export const bufferOf = (room, zone) => zone.buffer ?? (zone.type === 'vip' ? 0 : room.buffer);
 /**
- * Leaves out points closer to a wall than anyone would sit or stand. Points of the edge itself move in to the
- * limit, so the far corner is still measured. A strip that is nothing else keeps them all.
+ * The points that count when coverage is judged: all but those near the edge of an area, or near a wall.
+ * Everything that sets a size or a distance uses every point. An area that is nothing but edge keeps them all.
  */
-function offWalls(room, { points, grid, inside }) {
-  if (!room.buffer) return points;
-  const walls = room.closed ? room.edges : room.walls, r = room.buffer, kept = grid.filter(p => !walls.some(e => away(p, e).d < r - 1e-6));
-  if (!kept.length) return points;
-  const rim = points.slice(grid.length).map(p => {
-    let q = p;
-    for (let i = 0; i < 3; i++) for (const e of walls) { // out of corners it takes more than one go
-      const { d, at } = away(q, e), n = [e.b[1] - e.a[1], e.a[0] - e.b[0]], L = len(n);
-      if (d > r - 1e-6 || !L) continue;
-      const v = d > 0.01 ? sub(q, at).map(x => x / d) : [1, -1].map(k => n.map(x => k * x / L)).find(v => inside([at[0] + v[0] * 0.05, at[1] + v[1] * 0.05])) ?? null;
-      if (v) q = [at[0] + v[0] * r, at[1] + v[1] * r];
-    }
-    return q;
-  }).filter(q => inside(q) && !walls.some(e => away(q, e).d < r - 1e-4));
-  return [...kept, ...rim];
+function judged(room, points, zones, whole) {
+  const walls = room.closed ? room.edges : room.walls, clear = (list, r) => p => !list.some(e => away(p, e).d < r - 1e-6);
+  const tests = zones.map(z => { const r = bufferOf(room, z), ok = r ? clear([...walls, ...zoneBorder(z).map(([a, b]) => ({ a, b }))], r) : () => true, own = points.filter(p => inZone(p, z)); return { z, ok: own.some(ok) ? ok : () => true }; });
+  const rest = whole && room.buffer ? clear(walls, room.buffer) : () => whole, kept = points.filter(p => rest(p) || tests.some(t => inZone(p, t.z) && t.ok(p)));
+  return kept.length ? kept : points;
 }
 const away = (p, { a, b }) => {
   const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1e-9))), at = [a[0] + t * dx, a[1] + t * dz];
@@ -108,8 +101,8 @@ function findArea(room, whole, use) {
     return sampleArea({ minX, maxX, minZ, maxZ }, within, [...pts.filter(free), ...rim.filter(p => clear(p) && list.some(z => inZone(p, z)))]);
   };
   const area = drawn ? sample(counted, inside) : sampleArea(b, inside, rim.filter(p => clear(p) && !notSeats(p)));
-  const each = list => list.flatMap(zone => { try { return [{ zone, points: offWalls(room, sample([zone], p => free(p) && inZone(p, zone))) }]; } catch (e) { if (e instanceof RangeError) return []; throw e; } });
-  return Object.assign(area, { points: offWalls(room, area), buffer: room.buffer, drawn, boxed, less: out.length > 0, vips: each(vip), presenters: each(presenter) });
+  const each = list => list.flatMap(zone => { try { return [{ zone, ...((pts) => ({ points: pts, flags: judged(room, pts, [zone], false) }))(sample([zone], p => free(p) && inZone(p, zone)).points) }]; } catch (e) { if (e instanceof RangeError) return []; throw e; } });
+  return Object.assign(area, { flags: judged(room, area.points, drawn ? counted : vip, !drawn), drawn, boxed, less: out.length > 0, vips: each(vip), presenters: each(presenter) });
 }
 
 export const nearestWall = (room, p) => room.walls.map(w => {
@@ -140,7 +133,9 @@ function inside(room, w, along, out) {
   return at(out);
 }
 const wallOf = (room, id) => room.walls.find(w => w.id === id);
-export const GAP = 6 * 0.0254; // between displays side by side
+const NEAR = 6 * 0.0254; // a camera this far past the end of a display still belongs to it
+/** Between displays side by side, image to image. */
+export const gapOf = survey => survey.calcs?.view?.gap ?? 0;
 
 /** A width good enough to line displays up by: the size picked, or what the whole audience would need. */
 const roughWidth = (survey, room, kind) => once(survey, room, `width ${kind}`, () => {
@@ -154,7 +149,7 @@ const roughWidth = (survey, room, kind) => once(survey, room, `width ${kind}`, (
 const firstSpot = (survey, room) => { const own = survey.calcs?.display ?? {}, spot = displaySpot(survey, room, wallOf(room, own.wallId)?.id); return { ...spot, along: own.along ?? spot.along, free: own.along == null && !/^where/.test(spot.why) }; };
 /** Displays nobody has placed yet stand side by side in the middle of the first one's wall, as many as fit. -> { kind: along } */
 const displayRow = (survey, room) => once(survey, room, 'display row', () => {
-  const { wall, along, free } = firstSpot(survey, room), row = siblings(survey, 'display').filter(k => !isFree(survey, k)).filter(k => k === 'display' || (survey.calcs?.[k]?.wallId == null && survey.calcs?.[k]?.along == null)).map(k => ({ k, w: siblings(survey, 'display').length > 1 ? roughWidth(survey, room, k) : 0 }));
+  const { wall, along, free } = firstSpot(survey, room), GAP = gapOf(survey), row = siblings(survey, 'display').filter(k => !isFree(survey, k)).filter(k => k === 'display' || (survey.calcs?.[k]?.wallId == null && survey.calcs?.[k]?.along == null)).map(k => ({ k, w: siblings(survey, 'display').length > 1 ? roughWidth(survey, room, k) : 0 }));
   const total = () => row.reduce((n, x) => n + x.w + GAP, -GAP);
   if (!free) return {};
   while (row.length > 1 && total() > wall.length) row.pop();
@@ -177,7 +172,7 @@ const displayPlace = (survey, room, kind) => once(survey, room, `place ${kind}`,
   const places = before.map(k => ({ ...displayPlace(survey, room, k), k })), wall = given ?? places[0].wall, here = places.filter(p => p.wall === wall);
   if (own.along != null) return at({ wall, why: 'the wall of the first display' });
   if (!here.length) return at({ wall, along: wall.length / 2, why: 'middle of the wall' });
-  const w = roughWidth(survey, room, kind), room4 = here.map(p => (p.w = roughWidth(survey, room, p.k), p)), spots = room4.flatMap(p => [1, -1].map(e => p.along + e * (p.w + w) / 2 + e * GAP));
+  const GAP = gapOf(survey), w = roughWidth(survey, room, kind), room4 = here.map(p => (p.w = roughWidth(survey, room, p.k), p)), spots = room4.flatMap(p => [1, -1].map(e => p.along + e * (p.w + w) / 2 + e * GAP));
   const free = spots.filter(t => t >= w / 2 && t <= wall.length - w / 2 && room4.every(p => Math.abs(p.along - t) >= (p.w + w) / 2)).sort((a, b) => Math.abs(a - here[0].along) - Math.abs(b - here[0].along) || b - a);
   if (free.length || given) return at({ wall, along: free[0] ?? wall.length / 2, why: free.length ? 'beside the other display' : 'middle of the wall' });
   const rest = room.walls.filter(x => !places.some(p => p.wall === x)), other = (rest.length ? rest : room.walls).reduce((m, x) => (x.length > m.length ? x : m));
@@ -198,7 +193,7 @@ function sharedWall(survey, room, wall, along, width, kind) {
   const linked = siblings(survey, 'camera').find(k => {
     if (!['above', 'below'].includes(mountOf(survey, k))) return false;
     const c = inputs(k), w = wallOf(room, c.wallId) ?? (k === 'camera' ? displayPlace(survey, room, 'display').wall : null), lead = w === wall && displayOn(survey, room, wall);
-    return lead && Math.abs((c.along ?? lineUp(survey, room, lead).along) - along) <= width / 2 + GAP;
+    return lead && Math.abs((c.along ?? lineUp(survey, room, lead).along) - along) <= width / 2 + NEAR;
   });
   const cam = linked ? inputs(linked) : {}, gap = cam.gap ?? 4 * 0.0254, link = !linked ? null : cam.mount === 'below' ? 'below' : 'above';
   if (link !== 'below') return { link, cam: linked, gap, bottom: typed ?? IMAGE_BOTTOM, why: 'a usual starting height' };
@@ -262,13 +257,13 @@ function aimedCamera(kind) {
     const c = [wall.a[0] + wall.u[0] * v.along, wall.a[1] + wall.u[1] * v.along], local = p => { const q = sub(p, c); return { p, side: q[0] * wall.u[0] + q[1] * wall.u[1], out: -(q[0] * wall.out[0] + q[1] * wall.out[1]) }; };
     const turn = q => Math.atan2(q.side, q.out) * 180 / Math.PI, turns = rim.map(p => turn(local(p))), wide = Math.max(...turns) - Math.min(...turns) > 170; // the area reaches beside or behind the lens
     const pan = free && out.from.facing === 'entered' ? 0 : v.pan !== 'auto' && !free ? v.pan : wide ? turn(local(mid)) : (Math.max(...turns) + Math.min(...turns)) / 2;
-    const see = (seats, hfov) => viewArea({ seats, height: v.height, headTop: v.headTop, low: v.low, hfov, pan, tilt: v.tilt, pixels: OUTPUT });
+    const see = (seats, hfov, tilt = v.tilt) => viewArea({ seats, height: v.height, headTop: v.headTop, low: v.low, hfov, pan, tilt, pixels: OUTPUT });
     const range = zoomRange(v), narrow = zoomAngle(range, range.most), hold = h => Math.max(narrow, Math.min(v.wide, h)), edge = rim.map(local);
     let lo = 0, hi = 165; // the narrowest view that holds the area, and a tenth more
     while (hi - lo > 1) { const h = (lo + hi) / 2; if (see(edge, h).seen >= 0.999) hi = h; else lo = h; }
     const fit = Math.ceil(hi * 1.1);
     fill('hfov', hold(fit), 'to fit the area');
-    const hfov = hold(v.hfov), zoom = Math.max(1, angleZoom(range, hfov)), r = see(pts.map(local), hfov), warnings = [];
+    const hfov = hold(v.hfov), zoom = Math.max(1, angleZoom(range, hfov)), r = judge(see(pts.map(local), hfov), tilt => see(targets.flatMap(z => z.flags).map(local), hfov, tilt)), warnings = [];
     const ends = [...pts, ...rim], away = ends.map(p => len(sub(p, c))), near = Math.min(...away), far = Math.max(...away);
     const shots = (vip ? ['medium'] : ['full', 'medium']).map(k => checkShot(range, k, v.headTop, { near, far, lens: v.height }));
     for (const x of shots) {
@@ -281,6 +276,8 @@ function aimedCamera(kind) {
   };
 }
 
+/** Aim and distances from everyone, what is in view from the points that count. */
+const judge = (all, of) => { const { seen, across, upDown, missed } = of(all.tilt); return { ...all, seen, across, upDown, missed }; };
 /** How far a viewer is, with anyone past 60 degrees to the side put last. */
 const cost = (side, out) => (out < 0.01 ? Infinity : Math.hypot(side, out) + (Math.abs(side) > out * Math.tan(Math.PI / 3) ? 1e3 : 0));
 
@@ -320,7 +317,8 @@ const RUN = {
       if (theirs && Math.abs(q.along - v.along) < (theirs + size.chosen.width) / 2 - 0.005) warnings.push(`It overlaps ${itemName(survey, k)}.`);
     }
     if (!w.mount && size.chosen.width > w.length) warnings.push('The image is wider than the wall.');
-    const seen = out.area.drawn ? checkSeats({ seats, imageWidth: size.chosen.width, closest: size.closestViewer }) : null;
+    const flags = new Set(out.area.flags), counted = seats.filter(s => flags.has(s.p)), judgedSeats = counted.length ? counted : seats;
+    const seen = out.area.drawn ? checkSeats({ seats: judgedSeats, imageWidth: size.chosen.width, closest: size.closestViewer }) : null;
     let light = null, led = null;
     if (v.tech === 'projector') {
       light = projectorLight({ ...size.chosen, ambientFc: v.ambientFc, contrast: v.contrast, gain: v.gain, derate: v.derate, lumens: v.lumens });
@@ -329,12 +327,12 @@ const RUN = {
       if (light.throw > depth) warnings.push('The throw distance is longer than the room.');
     }
     if (v.tech === 'dvled') {
-      fill('nearest', Math.max(0.3, seen ? seen.nearest : size.closestViewer), seen ? 'nearest point of the area drawn' : 'the closest seat allowed. Draw an attendee area for the real one');
+      fill('nearest', Math.max(0.3, seen ? Math.min(...front.map(q => q.out)) : size.closestViewer), seen ? 'nearest point of the area drawn' : 'the closest seat allowed. Draw an attendee area for the real one');
       led = ledPitch({ ...size.chosen, nearest: v.nearest, rule: v.pitchRule, columns: v.columns });
       if (led.pitch == null) warnings.push(`This needs a pitch finer than 0.6 mm. ${led.limit === 'pixels' ? 'Use a larger image or a lower resolution.' : 'Move the nearest viewers back.'}`);
     }
     return {
-      ...size, content, viewers: out.area.points, imageBottom: bottom, top: bottom + size.chosen.height, shared, tech: v.tech, warnings, light, led, wall: w, center: c, far: out.from.farthest === 'survey' ? far.p : null, seats: seen,
+      ...size, content, viewers: out.area.flags, imageBottom: bottom, top: bottom + size.chosen.height, shared, tech: v.tech, warnings, light, led, wall: w, center: c, far: out.from.farthest === 'survey' ? far.p : null, seats: seen,
       others: Object.keys(METHODS).map(mode => { const r = sized(mode); return { mode, name: METHODS[mode].name, diagonal: r.minimum.diagonal, classIn: r.classIn }; }),
       // How far the image in use reaches by every method. depth: measured square to the wall, not from the center.
       reaches: [...[4, 6, 8].map(ratio => ({ key: `ratio${ratio}`, label: `${ratio}x`, reach: size.chosen.height * ratio })),
@@ -363,34 +361,34 @@ const RUN = {
     else fill('height', Math.max(0.3, Math.min(d ? d.top + v.gap : 6 * 0.3048, room.ceilingHeight - 0.05)), d ? 'just above the display' : 'a guess, 6 ft');
     const w = spot.wall, c = [w.a[0] + w.u[0] * v.along, w.a[1] + w.u[1] * v.along];
     const local = p => { const q = sub(p, c); return { p, side: q[0] * w.u[0] + q[1] * w.u[1], out: -(q[0] * w.out[0] + q[1] * w.out[1]) }; };
-    const seats = out.area.points.map(local), mean = k => out.area.grid.reduce((s, p) => s + p[k], 0) / out.area.grid.length, mid = local([mean(0), mean(1)]);
+    const seats = out.area.points.map(local), counts = out.area.flags.map(local), mean = k => out.area.grid.reduce((s, p) => s + p[k], 0) / out.area.grid.length, mid = local([mean(0), mean(1)]);
     const pan = free ? 0 : v.pan === 'auto' ? Math.atan2(mid.side, mid.out) * 180 / Math.PI : v.pan;
-    const r = viewArea({ seats, height: v.height, headTop: v.headTop, low: v.low, hfov: v.hfov, pan, tilt: v.tilt, pixels: v.pixels });
+    const see = (list, tilt) => viewArea({ seats: list, height: v.height, headTop: v.headTop, low: v.low, hfov: v.hfov, pan, tilt, pixels: v.pixels }), r = judge(see(seats, v.tilt), t => see(counts, t));
     const warnings = [];
     if (v.hfov > 100) warnings.push('Very wide lenses distort. Check the edge seats against the maker\'s own coverage drawing.');
     if (v.height > room.ceilingHeight) warnings.push('The camera is above the ceiling.');
     if (link === 'above' && v.height < d.top + 0.02) warnings.push(`The camera is in front of the image, which reaches ${formatFtIn(d.top)}. Lower the display, use a smaller one, or put the camera below it.`);
     if (link === 'below' && d.top > room.ceilingHeight) warnings.push('At this lens height the display above it runs past the ceiling.');
     const vips = out.area.vips.map(z => {
-      const own = z.points.map(local), one = viewArea({ seats: own, height: v.height, headTop: v.headTop, low: v.low, hfov: v.hfov, pan, tilt: r.tilt, pixels: v.pixels });
+      const one = judge(see(z.points.map(local), r.tilt), t => see(z.flags.map(local), t));
       return { zone: z.zone, seen: one.seen, density: one.density };
     });
-    const lost = new Set(r.missed), kept = lost.size < seats.length ? seats.filter(s => !lost.has(s)) : seats, dist = kept.map(s => Math.hypot(s.side, s.out)), near = Math.min(...dist), far = Math.max(...dist); // of the seats in view
-    return { ...r, near, far, nearAt: kept[dist.indexOf(near)].p, farAt: kept[dist.indexOf(far)].p, people: seats.length, hfov: v.hfov, pan, vips, warnings, link, holds, display: link && { bottom: d.imageBottom, top: d.top }, wall: w, center: c, drawn: out.area.drawn };
+    const lost = new Set(r.missed), kept = lost.size < counts.length ? counts.filter(s => !lost.has(s)) : counts, dist = kept.map(s => Math.hypot(s.side, s.out)), near = Math.min(...dist), far = Math.max(...dist); // of the seats in view
+    return { ...r, near, far, nearAt: kept[dist.indexOf(near)].p, farAt: kept[dist.indexOf(far)].p, people: counts.length, hfov: v.hfov, pan, vips, warnings, link, holds, display: link && { bottom: d.imageBottom, top: d.top }, wall: w, center: c, drawn: out.area.drawn };
   },
   speakers(survey, room, v, fill, out) {
     fill('speakerHeight', room.ceilingHeight, 'the ceiling height');
     if (v.speakerHeight <= v.earHeight) throw new RangeError('The speakers must be above the listeners');
     const mics = room.ceiling && !room.placed.speakers && together(survey) ? runCalc(survey, room, 'arrays').result?.positions ?? [] : [];
     const r = room.placed.speakers ? { ...speakersAt(out.area, room.placed.speakers, v), placed: true } : speakersInArea(out.area, { ...v, align: onTiles(room, mics), focus: out.area.vips.map(z => middle(z.points)) });
-    return { ...r, tiled: !r.placed && !!room.ceiling, vips: out.area.vips.map(z => ({ zone: z.zone, covered: shareWithin(z.points, r.positions, r.diameter / 2), nearest: farthestFrom([middle(z.points)], r.positions) })) };
+    return { ...r, tiled: !r.placed && !!room.ceiling, vips: out.area.vips.map(z => ({ zone: z.zone, covered: shareWithin(z.flags, r.positions, r.diameter / 2), nearest: farthestFrom([middle(z.points)], r.positions) })) };
   },
   arrays(survey, room, v, fill, out) {
     fill('micHeight', room.ceilingHeight, 'the ceiling height');
     const r = room.placed.arrays ? { ...arraysAt(out.area, room.placed.arrays, v), placed: true } : arraysInArea(out.area, { ...v, align: onTiles(room, together(survey) ? room.placed.speakers ?? [] : []) });
-    const each = list => list.map(z => { const flat = farthestFrom(z.points, r.positions); return { zone: z.zone, farthest: flat == null ? null : Math.hypot(flat, r.drop) }; });
+    const each = list => list.map(z => { const flat = farthestFrom(z.points, r.positions); const near = farthestFrom(z.flags, r.positions); return { zone: z.zone, farthest: flat == null ? null : Math.hypot(flat, r.drop), judged: near == null ? null : Math.hypot(near, r.drop) }; });
     const vips = each(out.area.vips), warnings = [...r.warnings];
-    if (vips.some(z => !(z.farthest <= v.vipDistance + 0.005))) warnings.push(`A VIP seat is more than ${formatFtIn(v.vipDistance)} from a ceiling microphone. Move one closer or add one.`);
+    if (vips.some(z => !(z.judged <= v.vipDistance + 0.005))) warnings.push(`A VIP seat is more than ${formatFtIn(v.vipDistance)} from a ceiling microphone. Move one closer or add one.`);
     return { ...r, tiled: !r.placed && !!room.ceiling, warnings, vips, presenters: each(out.area.presenters) };
   },
   table(survey, room, v) {
@@ -428,13 +426,13 @@ const MANY = { display: 1, camera: 1, vipcam: 1, prescam: 1 };
 export const runAll = (survey, room, kinds = kindsOf(survey)) => Object.fromEntries(kinds.map(kind => [kind, runCalc(survey, room, kind)]));
 
 /**
- * Puts displays in a row without overlap, 6 inches apart, around where they are now. Those on walls go to the first one's wall.
+ * Puts displays in a row without overlap, the gap someone set apart, around where they are now. Those on walls go to the first one's wall.
  * -> { places: { kind: along or [x, z] }, wall } or { error }
  */
 export function sideBySide(survey, room, kinds) {
   const list = kinds.map(k => ({ k, r: runCalc(survey, room, k).result })).filter(x => x.r);
   if (list.length < 2) return { error: 'Pick two or more displays.' };
-  const { wall, center } = list[0].r, on = r => (r.center[0] - center[0]) * wall.u[0] + (r.center[1] - center[1]) * wall.u[1], same = r => (wall.mount ? true : r.wall === wall);
+  const GAP = gapOf(survey), { wall, center } = list[0].r, on = r => (r.center[0] - center[0]) * wall.u[0] + (r.center[1] - center[1]) * wall.u[1], same = r => (wall.mount ? true : r.wall === wall);
   if (list.some(x => !!x.r.wall.mount !== !!wall.mount)) return { error: 'Displays on a wall and displays standing free cannot share a row.' };
   // Left to right as they are now. Ones from other walls go to the end.
   list.sort((p, q) => (same(p.r) ? on(p.r) : 1e6) - (same(q.r) ? on(q.r) : 1e6));

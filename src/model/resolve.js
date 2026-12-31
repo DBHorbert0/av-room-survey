@@ -82,7 +82,7 @@ export function resolveRoom(survey) {
   const xs = walls.flatMap(w => [w.a[0], w.b[0]]), zs = walls.flatMap(w => [w.a[1], w.b[1]]);
   return {
     walls, objects, loops, closed, zones: tagged(survey.calcs?.zones ?? []).map(z => { const at = { ...z, points: z.points.map(p => follow(p, ends, walls)) }; return { ...at, outline: zoneOutline(at) }; }), ceiling: survey.calcs?.ceiling ?? null,
-    buffer: (b => (b.on ? b.size : 0))(survey.calcs?.buffer ?? BUFFER), // gaps in coverage this close to a wall do not count
+    buffer: (b => (b.on ? b.size : 0))(survey.calcs?.buffer ?? BUFFER), // gaps in coverage this close to an edge are not flagged
     placed: Object.fromEntries(Object.entries(survey.calcs?.placed ?? {}).map(([k, list]) => [k, list.map(p => follow(p, ends, walls))])), edges: loops.flatMap(l => l.edges), ceilingHeight: ceiling, warnings,
     floorArea: closed ? loops.reduce((s, l) => s + l.area, 0) : null,
     bounds: walls.length ? { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) } : null,

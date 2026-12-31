@@ -130,12 +130,14 @@ export function sizeDisplay({
   };
 }
 
-/** Can someone at p on the plan read this display? Within reach by its own method, in front of it, and inside the side angle checkSeats uses. */
-export function inView(r, p) {
+/** How far p on the plan is from this display, as a share of how far its method lets people sit. Infinity behind it or past the side angle checkSeats uses. */
+export function viewStretch(r, p) {
   const d = [p[0] - r.center[0], p[1] - r.center[1]], side = d[0] * r.wall.u[0] + d[1] * r.wall.u[1], out = -(d[0] * r.wall.out[0] + d[1] * r.wall.out[1]);
-  if (out < 0.01 || horizontalViewingAngle({ imageWidth: r.chosen.width, distance: out, offset: side }) > DEFAULTS.maxHorizontalAngle + 0.01) return false;
-  return (r.mode === 'legrand' ? out : Math.hypot(side, out)) <= r.farthestForChosen * 1.01 + 0.02;
+  if (out < 0.01 || horizontalViewingAngle({ imageWidth: r.chosen.width, distance: out, offset: side }) > DEFAULTS.maxHorizontalAngle + 0.01) return Infinity;
+  return (r.mode === 'legrand' ? out : Math.hypot(side, out)) / r.farthestForChosen;
 }
+/** Can someone at p on the plan read this display? Within reach by its own method, in front of it, and inside the side angle. */
+export const inView = (r, p) => viewStretch(r, p) * r.farthestForChosen <= r.farthestForChosen * 1.01 + 0.02;
 /**
  * The part of the plan in front of a display between two distances from it, inside the side angle. A closed ring of plan points.
  * to(p, d): how far the room goes from p in direction d. depth: distances are square to the display, not from its center.

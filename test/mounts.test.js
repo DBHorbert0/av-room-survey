@@ -3,11 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { surveyFromSegments, readSurvey } from '../src/model/survey.js';
 import { resolveRoom } from '../src/model/resolve.js';
-import { setCalc, setPlaced, addItem, removeItem, addGroup, dropGroup, setHidden, setBuffer, keepShowing, setShown } from '../src/model/calcs.js';
+import { setCalc, setPlaced, addItem, removeItem, addGroup, dropGroup, addZone, setZone, setHidden, setBuffer, keepShowing, setShown } from '../src/model/calcs.js';
 import { runCalc, runAll, sideBySide } from '../src/calculators/survey-calcs.js';
 import { calcText } from '../src/calculators/calc-text.js';
 import { angleOf, facingOf, stand } from '../src/model/mounts.js';
-import { viewBand } from '../src/calculators/display.js';
+import { viewBand, inView } from '../src/calculators/display.js';
+import { stretchAt } from '../src/calculators/together.js';
 import { drawPlan, planKey } from '../src/drawing/coverage.js';
 import { Sheet } from '../src/drawing/sheet.js';
 import { toSvg } from '../src/drawing/render.js';
@@ -25,7 +26,7 @@ test('a display on a cart or the ceiling stands where it is put, faces where it 
   let s = setCalc(box(30, 20), 'display', { mount: 'ceiling' }), r = resolveRoom(s), c = runCalc(s, r, 'display');
   assert.ok(c.result.wall.mount === 'ceiling' && c.result.top <= r.ceilingHeight, JSON.stringify(c.error));
   s = setCalc(setPlaced(s, r, 'display', [mid(r)]), 'display', { facing: 90, imageBottom: 1 }); s = readSurvey(JSON.parse(JSON.stringify(s))); r = resolveRoom(s); c = runCalc(s, r, 'display');
-  near(c.result.center[0], mid(r)[0]); near(c.values.farthest / FT, Math.hypot(14, 9), 0.02); // 15 ft ahead less a foot, 10 ft to the side less a foot
+  near(c.result.center[0], mid(r)[0]); near(c.values.farthest / FT, Math.hypot(15, 10), 0.02); // 15 ft ahead, 10 ft to the side
   assert.ok(!c.result.warnings.some(w => /wider than the wall|overlaps/.test(w)));
   const t = calcText(c); assert.match(JSON.stringify(t.rows), /Ceiling, facing 90 degrees/); assert.ok(!/undefined|null|NaN/.test(JSON.stringify(t.rows)));
 });
@@ -45,10 +46,11 @@ test('cameras stand on the ceiling, a table or a tripod at their own height', ()
 test('a camera on a wall at its own height lets go of the display', () => {
   const s = setCalc(box(30, 20), 'camera', { mount: 'wall', height: 2.2 }), r = resolveRoom(s), c = runCalc(s, r, 'camera'); assert.equal(c.result.link, null); near(c.values.height, 2.2); near(runCalc(s, r, 'display').result.imageBottom, 40 * 0.0254);
 });
-test('side by side leaves 6 inches between displays, and says when they cannot fit', () => {
+test('side by side leaves the gap someone set, none at first, and says when they cannot fit', () => {
   let s = addItem(setCalc(box(40, 20), 'display', { panelIn: 98, along: 3 }), 'display2', { panelIn: 75, along: 3.2 }), r = resolveRoom(s); s.calcs.display.wallId = s.calcs.display2.wallId = r.walls[0].id; r = resolveRoom(s);
   const out = sideBySide(s, r, ['display', 'display2']); for (const [k, along] of Object.entries(out.places)) s = setCalc(s, k, { along });
-  r = resolveRoom(s); const [a, b] = ['display', 'display2'].map(k => runCalc(s, r, k)); near(Math.abs(a.values.along - b.values.along), (a.result.chosen.width + b.result.chosen.width) / 2 + 6 * 0.0254, 1e-6); assert.ok(![a, b].some(x => x.result.warnings.some(w => /overlaps/.test(w))));
+  r = resolveRoom(s); const [a, b] = ['display', 'display2'].map(k => runCalc(s, r, k)); near(Math.abs(a.values.along - b.values.along), (a.result.chosen.width + b.result.chosen.width) / 2, 1e-6); assert.ok(![a, b].some(x => x.result.warnings.some(w => /overlaps/.test(w))));
+  { const wide = setCalc(s, 'view', { gap: 0.1 }), p = sideBySide(wide, resolveRoom(wide), ['display', 'display2']).places; near(Math.abs(p.display - p.display2), (a.result.chosen.width + b.result.chosen.width) / 2 + 0.1, 1e-6); }
   s.calcs.display.wallId = s.calcs.display2.wallId = r.walls[1].id; assert.ok(sideBySide(s, resolveRoom(s), ['display', 'display2']).places); // 98 and 75 on a 20 ft wall
   const small = box(12, 10); let t = addItem(setCalc(small, 'display', { panelIn: 98 }), 'display2', { panelIn: 98 }); t = setCalc(t, 'display2', { wallId: resolveRoom(t).walls[0].id }); assert.match(sideBySide(t, resolveRoom(t), ['display', 'display2']).error, /Pick smaller sizes/);
 });
@@ -71,9 +73,33 @@ test('coverage draws three bands at 25%, and hidden parts stay off', () => {
   assert.ok(planKey(all, ['display'], r, ['cover']).length === 2 && planKey(all, ['display'], r).length === 6);
   const d = all.display.result, ring = viewBand(d, 0, 4 * d.chosen.height, () => 99); near(Math.max(...ring.map(p => Math.hypot(p[0] - d.center[0], p[1] - d.center[1]))), 4 * d.chosen.height, 1e-6);
 });
-test('the wall buffer leaves the strip along the walls out, and can be turned off', () => {
+test('the buffer leaves the strip along the edges out of coverage, and can be turned off', () => {
   let s = box(20, 14); s = setPlaced(s, resolveRoom(s), 'speakers', [mid(resolveRoom(s))]); const at = x => { const q = setBuffer(s, x); return runCalc(q, resolveRoom(q), 'speakers').result.covered; };
   assert.ok(at({ on: false }) < at({}) && at({}) < at({ size: 3 * FT })); assert.equal(runCalc(s, resolveRoom(s), 'speakers').result.covered, at({}));
-  const q = setBuffer(s, {}), r = resolveRoom(q); assert.ok(runCalc(q, r, 'speakers').area.points.every(p => p[0] > r.bounds.minX + FT - 1e-3 && p[1] < r.bounds.maxZ - FT + 1e-3));
+const q = setBuffer(s, {}), r = resolveRoom(q), a = runCalc(q, r, 'speakers').area; assert.ok(a.flags.every(p => p[0] > r.bounds.minX + FT - 1e-3 && p[1] < r.bounds.maxZ - FT + 1e-3)); assert.ok(a.points.some(p => p[0] < r.bounds.minX + 0.05));
   assert.throws(() => readSurvey({ ...JSON.parse(JSON.stringify(s)), calcs: { buffer: { on: true, size: 'x' } } }), /damaged/);
+});
+test('the buffer never changes a size or a distance', () => {
+  const zones = s => addZone(addZone(s, resolveRoom(s), { type: 'attendee', shape: 'rect', points: [[1, 1], [6, 1], [6, 3.5], [1, 3.5]] }), resolveRoom(s), { type: 'vip', shape: 'rect', points: [[4, 2], [6, 2], [6, 3.5], [4, 3.5]] });
+  for (const base of [box(24, 16), zones(box(24, 16))]) {
+    const at = x => { const s = setBuffer(base, x), a = runAll(s, resolveRoom(s)); return [a.display.values.farthest, a.display.result.chosen.diagonal, a.speakers.result.count, a.arrays.result.count, a.arrays.result.farthest, a.camera.result.tilt, a.camera.result.neededHfov]; };
+    assert.deepEqual(at({ on: false }), at({ size: 3 * FT }));
+  }
+});
+test('each area can have a buffer of its own, and VIP areas start with none', () => {
+  const pts = [[1, 1], [6, 1], [6, 3.5], [1, 3.5]]; let s = box(24, 16); s = addZone(s, resolveRoom(s), { type: 'attendee', shape: 'rect', points: pts });
+  const least = q => { const r = resolveRoom(q); return Math.min(...runCalc(q, r, 'speakers').area.flags.map(p => p[0])); }, z = q => q.calcs.zones[0].id;
+  near(least(s), 1 + FT, 0.1); assert.ok(least(s) >= 1 + FT - 1e-6); near(least(setZone(s, resolveRoom(s), z(s), { buffer: 0 })), 1, 0.01); assert.ok(least(setZone(s, resolveRoom(s), z(s), { buffer: 0.6 })) >= 1.6 - 1e-6);
+  { const q = setZone(s, resolveRoom(s), z(s), { type: 'vip' }), v = runCalc(q, resolveRoom(q), 'speakers').area.vips[0]; assert.ok(v.flags.length > 0.99 * v.points.length); } near(least(setBuffer(s, { on: false })), 1, 0.01);
+  const own = setZone(setBuffer(s, { on: false }), resolveRoom(s), z(s), { buffer: 0.6 }); assert.ok(least(own) >= 1.6 - 1e-6); assert.equal(readSurvey(JSON.parse(JSON.stringify(own))).calcs.zones[0].buffer, 0.6);
+  assert.equal('buffer' in setZone(own, resolveRoom(own), z(own), { buffer: null }).calcs.zones[0], false);
+  const both = addZone(s, resolveRoom(s), { type: 'vip', shape: 'rect', points: [[1, 1], [2, 1], [2, 2], [1, 2]] }); near(least(both), 1, 0.01); // a VIP area inside counts to its edge
+});
+test('a heatmap for each content, and coverage switched per display', () => {
+  let s = addItem(box(40, 20), 'display2', { content: 'B' }); const r = resolveRoom(s), all = runAll(s, r), [a, b] = [all.display.result, all.display2.result], ahead = (d, x) => [0, 1].map(k => d.center[k] - d.wall.out[k] * x);
+  near(stretchAt([a, b], 'A', ahead(a, a.farthestForChosen)), 1, 1e-9); assert.equal(stretchAt([a, b], 'A', ahead(a, -1)), Infinity); assert.ok(inView(a, ahead(a, a.farthestForChosen)));
+  const p = mid(r); assert.equal(stretchAt([a, b], 'all', p), Math.max(stretchAt([a, b], 'A', p), stretchAt([a, b], 'B', p))); assert.equal(stretchAt([a, { ...b, content: 'A' }], 'A', p), Math.min(stretchAt([a], 'A', p), stretchAt([b], 'B', p)));
+  const draw = (layers, hidden = []) => { const q = new Sheet({ w: 400, h: 300 }, 'x'); drawPlan(q, { x: 0, y: 0, w: 400, h: 300 }, r, all, ['display', ...layers], { hidden }); return n => q.items.filter(i => i.alpha === n).length; };
+  assert.ok(draw(['heat:A'])(0.5) > 20 && draw(['heat:A'])(0.25) === 0); assert.equal(draw([], ['cover:display2'])(0.25), 3); assert.equal(planKey(all, ['display', 'heat:B'], r).filter(k => /^heat/.test(k.key)).length, 6);
+  s = readSurvey(JSON.parse(JSON.stringify(setHidden(s, ['cover:display2'], true)))); assert.deepEqual(s.calcs.hidden, ['cover:display2']); assert.equal(removeItem(s, 'display2').calcs.hidden.length, 0);
 });

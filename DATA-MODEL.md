@@ -62,5 +62,5 @@ From av-survey-19:
 
 - `calcs.view`: the viewing model for every display (`method`, `ratio`, `elementHeightPct`, `verticalPixels`, `desktopIn`). Older files had these on each display; the first one's are moved here on opening.
 - `mount` on a display (wall, ceiling, cart) or camera (above, below, wall, ceiling, table, cart). Away from the walls the point is in `calcs.placed` under the item's name and `facing` is degrees clockwise from the top of the plan. Calculators get a stand-in wall for it (`src/model/mounts.js`).
-- `calcs.hidden`: display and camera names, `fov:<camera>` for a camera's view, `cover` for the display coverage. `calcs.groups`: `[{ id, kinds }]`.
-- `calcs.buffer`: `{ on, size }`, 1 ft and on when left out. `resolveRoom().buffer` is 0 when off.
+- `calcs.hidden`: display and camera names, `fov:<camera>` for a camera's view, `cover:<display>` for one display's coverage, `cover` for all of it. `calcs.shown` can hold `heat:A` or `heat:all` for a heatmap, and `calcs.view.gap` is the gap between displays. `calcs.groups`: `[{ id, kinds }]`.
+- `calcs.buffer`: `{ on, size }`, 1 ft and on when left out. `resolveRoom().buffer` is 0 when off. A zone can have a `buffer` of its own in meters, 0 for none. Without one a VIP area has none and the others follow the setting. It only changes which gaps in coverage are flagged, never a size or a distance.

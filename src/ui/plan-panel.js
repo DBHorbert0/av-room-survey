@@ -1,9 +1,9 @@
 // The list beside the plan: what is selected, then a card for each kind of item. A card shows one line and an add button; open, it holds what is needed to manage that kind, with the numbers behind Details. Screen code.
 import { LAYERS, METHOD_LAYERS, BUFFER, CALC_INPUTS } from '../model/calc-inputs.js';
 import { STANDS } from '../model/mounts.js';
-import { setCalc, setInReport, setPlaced, setZone, setCeiling, setBuffer, CEILING_ITEMS } from '../model/calcs.js';
+import { setCalc, setInReport, setPlaced, setZone, setCeiling, setBuffer, setHidden, setShown, CEILING_ITEMS } from '../model/calcs.js';
 import { NAMES as KINDS, CAMERAS, CONTENTS, baseOf, isCamera, isDisplay, siblings, itemName, isHidden, groupOf } from '../model/kinds.js';
-import { viewModel } from '../calculators/survey-calcs.js';
+import { viewModel, gapOf } from '../calculators/survey-calcs.js';
 import { displaysTogether, camerasTogether } from '../calculators/together.js';
 import { COMMON_DIAGONALS_IN } from '../calculators/display.js';
 import { ZONE_TYPES, SHAPES, zoneSize, zoneDims, resizeZone } from '../model/zones.js';
@@ -11,7 +11,7 @@ import { TILES, ceilingGrid, offTile } from '../model/ceiling.js';
 import { calcText, zoomWords } from '../calculators/calc-text.js';
 import { SHOTS, zoomAngle, shotFrame, zoomFor } from '../calculators/shots.js';
 import { drawShot, previewScene, lastShot } from './shot-preview.js';
-import { COLORS, BANDS, colorOf, zoneLabel } from '../drawing/coverage.js';
+import { COLORS, BANDS, HEAT, heatOf, colorOf, zoneLabel } from '../drawing/coverage.js';
 import { formatArea, formatFtIn } from '../model/units.js';
 import { calcForm } from './calcs.js';
 import { ITEM, describe } from './workspace.js';
@@ -34,6 +34,11 @@ export function planPanel(ui, ws) {
   const high = c => (c.result.link === 'above' ? c.result.display.bottom : c.values.height);
 
   const groupName = g => `Group ${survey().calcs.groups.indexOf(g) + 1}`;
+  /** An area's own buffer. VIP areas start with none, the others with the setting on the Areas card. */
+  function zoneBuffer(z) {
+    const all = { ...BUFFER, ...survey().calcs?.buffer }, same = z.type === 'vip' ? 'None, usual for VIP' : `Same as all areas (${all.on ? formatFtIn(all.size) : 'none'})`, own = z.buffer;
+    return `<div class="chips" role="group" aria-label="Buffer at the edges of this area"><span>Buffer at its edges</span>${chip('zbuf', '', same, own == null)}${z.type === 'vip' && !own ? '' : chip('zbuf', 0, 'None', own === 0)}${chip('zbuf', 'own', own ? formatFtIn(own) : 'Set one', !!own)}</div>${own ? `<label class="field">Within: <b id="p-zbuf-text">${esc(formatFtIn(own))}</b> of its edges<input type="range" id="p-zbuf" min="3" max="${Math.round(BUFFER.most / 0.0254)}" step="3" value="${Math.round(own / 0.0254)}"></label>` : ''}`;
+  }
   function selected() {
     const { sel } = st, { room } = ws.now();
     if (!sel.length) return '';
@@ -42,7 +47,7 @@ export function planPanel(ui, ws) {
     const title = bunch && ws.picks().length === sel.length && sel.length > 1 && !ws.groupable().length ? groupName(bunch) : z ? `${zoneLabel(z)} area` : lone ? words[only][0].toUpperCase() + words[only].slice(1) : `${sel.length} selected`;
     const about = z ? `${[...new Set([describe(z), formatArea(zoneSize(z))])].join(', ')}. ${ZONE_TYPES[z.type].about}` : lone ? '' : kinds.map(k => (isCamera(k) || isDisplay(k) ? itemName(survey(), k) : many(sel.filter(x => x.kind === k).length, words[k]))).join(', ');
     return `<div class="calc picked"><h3>${esc(title)}</h3>${about ? `<p>${esc(about)}</p>` : ''}
-      ${z ? `<div class="chips" role="group" aria-label="Kind of area">${Object.entries(ZONE_TYPES).map(([k, t]) => chip('retype', k, t.name, z.type === k, t.color)).join('')}</div>` : ''}
+      ${z ? `<div class="chips" role="group" aria-label="Kind of area">${Object.entries(ZONE_TYPES).map(([k, t]) => chip('retype', k, t.name, z.type === k, t.color)).join('')}</div>${z.type === 'exclude' ? '' : zoneBuffer(z)}` : ''}
       <div class="tools small">${z ? `<button id="p-edit">${zoneDims(z) ? 'Name and size' : 'Name'}</button>` : ''}${ws.groupable().length ? '<button id="p-group">Group</button>' : ''}${bunch ? '<button id="p-ungroup">Ungroup</button>' : ''}${sel.length > 1 && sel.every(x => isDisplay(x.kind)) ? '<button id="p-row">Side by side</button>' : ''}${ws.picks().length ? `<button id="p-out">Hide${ws.picks().length > 1 ? ` ${ws.picks().length}` : ''}</button>` : ''}${z?.shape === 'group' ? '<button id="p-separate">Separate</button>' : ''}${alike ? `<button id="p-combine">Combine ${alike} areas</button>` : ''}${gone ? `<button id="p-remove" class="danger">Remove${gone > 1 ? ` ${gone}` : ''}</button>` : ''}${room.ceiling && sel.some(x => CEILING_ITEMS.includes(x.kind) && offTile(room, ws.spots(x.kind)[x.i])) ? '<button id="p-tile">Center in tiles</button>' : ''}${/^far/.test(only) && room.placed[only] ? '<button id="p-far">Find farthest for me</button>' : ''}</div>
       ${sel.length > 1 && ws.followers().length ? `<div class="tools small"><button data-arrange="vertical">Align vertical</button><button data-arrange="horizontal">Align horizontal</button>${line > 2 ? '<button data-arrange="space">Space evenly</button>' : ''}</div>` : ''}</div>`;
   }
@@ -61,8 +66,9 @@ export function planPanel(ui, ws) {
   }
   const shows = kind => ws.on(isCamera(kind) ? 'camera' : 'display') && !isHidden(survey(), kind);
   const eye = (list, name) => `<button type="button" class="eye" data-eye="${list.join(' ')}" aria-pressed="${list.some(shows)}" aria-label="Show ${esc(name)} on the plan">${EYE}</button>`;
+  const coned = kind => shows(kind) && !heatOf(ws.shown()) && !isHidden(survey(), 'cover') && !isHidden(survey(), `cover:${kind}`);
   /** One display or camera, as a section that opens inside its card. */
-  const section = (kind, t, inner) => { const name = itemName(survey(), kind); return `<div class="item" data-k="${kind}"><div class="ihead">${eye([kind], name)}${isCamera(kind) ? `<button type="button" class="eye" data-fov="${kind}" aria-pressed="${shows(kind) && !isHidden(survey(), `fov:${kind}`)}" aria-label="Show what ${esc(name)} sees on the plan">${CONE}</button>` : ''}<button type="button" class="zone" data-item="${kind}" aria-expanded="${st.items.has(kind)}"><i style="background:${colorOf(kind)}"></i><span>${esc(name)}${t.warnings?.length ? ' <em>!</em>' : ''}</span><small>${esc(t.error ? 'Needs input' : t.headline.replace(' of the area in view', ' in view'))}</small></button></div>${st.items.has(kind) ? `<div class="inner">${inner()}</div>` : ''}</div>`; };
+  const section = (kind, t, inner) => { const name = itemName(survey(), kind); return `<div class="item" data-k="${kind}"><div class="ihead">${eye([kind], name)}${isCamera(kind) ? `<button type="button" class="eye" data-fov="${kind}" aria-pressed="${shows(kind) && !isHidden(survey(), `fov:${kind}`)}" aria-label="Show what ${esc(name)} sees on the plan">${CONE}</button>` : `<button type="button" class="eye" data-cone="${kind}" aria-pressed="${coned(kind)}" aria-label="Show the viewing coverage of ${esc(name)} on the plan">${CONE}</button>`}<button type="button" class="zone" data-item="${kind}" aria-expanded="${st.items.has(kind)}"><i style="background:${colorOf(kind)}"></i><span>${esc(name)}${t.warnings?.length ? ' <em>!</em>' : ''}</span><small>${esc(t.error ? 'Needs input' : t.headline.replace(' of the area in view', ' in view'))}</small></button></div>${st.items.has(kind) ? `<div class="inner">${inner()}</div>` : ''}</div>`; };
   /** The sections of one card, with groups held together. draw(kind) makes one section. */
   function sections(list, draw) {
     const done = new Set();
@@ -80,14 +86,17 @@ export function planPanel(ui, ws) {
   const percent = x => `${Math.floor(x * 100 + 0.5 * (x > 0.995))}%`;
   const viewers = all => { const c = all.display; return c.area?.drawn ? 'viewers' : 'the room'; };
   function displayCard(all, texts, open) {
-    const list = Object.keys(all).filter(isDisplay), done = list.filter(k => all[k].result), t = displaysTogether(done.map(k => all[k].result)), v = viewModel(survey()), cover = ws.on('display') && !isHidden(survey(), 'cover');
+    const list = Object.keys(all).filter(isDisplay), done = list.filter(k => all[k].result), t = displaysTogether(done.map(k => all[k].result)), v = viewModel(survey()), heat = ws.on('display') ? heatOf(ws.shown()) : null, cover = ws.on('display') && !heat && list.some(coned), contents = [...new Set(done.map(k => all[k].result.content))].sort(), gap = gapOf(survey());
     const picker = i => `<label class="field">${esc(i.label)}<select data-view-key="${i.key}">${i.options.map(([k, x], n) => `<option value="${n}"${k === v[i.key] ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
-    return `${CALC_INPUTS.view.filter(i => !i.when || i.when(v)).map(picker).join('')}
+    return `${CALC_INPUTS.view.filter(i => i.options && (!i.when || i.when(v))).map(picker).join('')}
       <div class="chips">${chip('cover', 1, 'Show viewing coverage', cover)}${chip('layer', 'far', 'Show farthest viewer', ws.on('display') && ws.on('far'), COLORS.display)}</div>
+      <div class="chips" role="group" aria-label="Coverage heatmap"><span>Heatmap</span>${contents.map(x => chip('heat', x, `Content ${x}`, heat === x)).join('')}${contents.length > 1 ? chip('heat', 'all', 'Every content', heat === 'all') : ''}</div>
+      ${heat ? `<ul class="key">${HEAT.map(([, color, text]) => `<li><i style="background:${color};height:12px;opacity:.6"></i>${text}</li>`).join('')}</ul>` : ''}
       ${cover && v.method === 'ratio' ? `<ul class="key">${BANDS.map(([x, color, use]) => `<li><i style="background:${color};height:12px;opacity:.5"></i>${x}x: ${use}</li>`).join('')}</ul>` : ''}
       ${t ? `<dl>${t.groups.map(g => `<dt>${t.groups.length > 1 || list.length > 1 ? `Content ${g.content}` : 'Coverage'}</dt><dd>${percent(g.share)} of ${viewers(all)} covered${list.length > 1 ? ` by ${done.filter(k => all[k].result.content === g.content).map(k => esc(itemName(survey(), k))).join(', ')}` : ''}</dd>`).join('')}${t.groups.length > 1 ? `<dt>Every content</dt><dd>${percent(t.share)} of ${viewers(all)} can see each one somewhere</dd>` : ''}</dl>` : ''}
       ${sections(list, k => section(k, texts[k], () => displayParts(all, k, texts[k], open)))}
       <div class="tools small"><button data-more-of="display">Add a display</button>${list.length > 1 ? '<button id="p-rowall">Place side by side</button>' : ''}${groupAll(list, 'displays')}${print('display', 'Print in the report')}</div>
+      ${list.length > 1 ? `<label class="field">Gap between displays side by side: <b id="p-gap-text">${gap ? esc(formatFtIn(gap)) : 'none'}</b><input type="range" id="p-gap" min="0" max="${Math.max(48, Math.ceil(gap / 0.0254))}" step="1" value="${Math.round(gap / 0.0254)}"></label>` : ''}
       <details data-more="models"${open.has('models') ? ' open' : ''}><summary>Compare viewing models</summary><div class="chips" role="group" aria-label="Reach on the plan"><span>Draw how far each display reaches by</span>${METHOD_LAYERS.map(k => chip('layer', k, METHODS[k], ws.on('display') && ws.on(k), COLORS[k])).join('')}</div></details>`;
   }
   function displayParts(all, kind, t, open) {
@@ -139,8 +148,9 @@ export function planPanel(ui, ws) {
     return `<div class="chips" role="group" aria-label="Draw an area"><span>${drawing ? 'Drawing on the plan' : 'Draw an area'}</span>${Object.entries(ZONE_TYPES).map(([k, t]) => chip('draw', k, t.name, drawing && st.type === k, t.color)).join('')}</div>
       ${drawing ? `<div class="chips" role="group" aria-label="Shape"><span>Shape</span>${Object.entries(SHAPES).map(([k, t]) => chip('shape', k, t.name ?? t, st.shape === k)).join('')}</div>` : ''}
       ${room.zones.length ? room.zones.map(z => `<button type="button" class="zone" data-zone="${esc(z.id)}" aria-pressed="${st.sel.some(x => x.i === z.id)}"><i style="background:${ZONE_TYPES[z.type].color}"></i><span>${esc(zoneLabel(z))}${z.name ? ` <small>${ZONE_TYPES[z.type].name}</small>` : ''}</span><small>${esc(describe(z))}</small></button>`).join('') : '<p>None drawn, so the whole room counts as seating.</p>'}
-      <label class="tick"><input type="checkbox" id="p-buffer"${buffer.on ? ' checked' : ''}> Ignore coverage gaps next to walls</label>
-      ${buffer.on ? `<label class="field">Within: <b id="p-near-text">${esc(formatFtIn(buffer.size))}</b> of a wall<input type="range" id="p-near" min="3" max="${Math.round(BUFFER.most / 0.0254)}" step="3" value="${Math.round(buffer.size / 0.0254)}"></label>` : ''}
+      <label class="tick"><input type="checkbox" id="p-buffer"${buffer.on ? ' checked' : ''}> Buffer coverage at zone edges</label>
+      ${buffer.on ? `<label class="field">Within: <b id="p-near-text">${esc(formatFtIn(buffer.size))}</b> of an edge or a wall<input type="range" id="p-near" min="3" max="${Math.round(BUFFER.most / 0.0254)}" step="3" value="${Math.round(buffer.size / 0.0254)}"></label>` : ''}
+      <p>Gaps in coverage inside the buffer are not flagged. It does not change sizes or distances. Select an area to give it its own.</p>
       <details data-more="areas"><summary>What each kind does</summary><ul>${Object.values(ZONE_TYPES).map(t => `<li><b>${t.name}.</b> ${esc(t.about)}</li>`).join('')}</ul></details>`;
   }
   function tileCard(room, open) {
@@ -178,7 +188,15 @@ export function planPanel(ui, ws) {
     });
     each('eye', list => ws.eye(list.split(' '), isCamera(list.split(' ')[0]) ? 'camera' : 'display'));
     each('fov', k => { if (!shows(k)) { if (isHidden(survey(), `fov:${k}`)) ws.flip(`fov:${k}`); ws.eye([k], 'camera'); } else ws.flip(`fov:${k}`); });
-    each('cover', () => { if (ws.on('display')) return ws.flip('cover'); if (isHidden(survey(), 'cover')) ws.flip('cover'); flip('display'); });
+    const noHeat = () => ws.shown().filter(x => !/^heat:/.test(x));
+    // The switch above goes for every display. One that was off is on again with it.
+    const covers = (keys, on) => { let next = setHidden(survey(), keys, !on); if (on) { next = setHidden(next, ['cover'], false); next = setShown(next, [...new Set([...noHeat(), 'display'])]); } ws.quiet(next); };
+    each('cover', (_, b) => { const on = b.getAttribute('aria-pressed') !== 'true'; if (on) covers(['cover', ...screens.map(k => `cover:${k}`)], true); else covers(['cover'], false); });
+    each('cone', k => { if (coned(k)) return covers([`cover:${k}`], false); const master = isHidden(survey(), 'cover'); let next = master ? setHidden(survey(), screens.map(x => `cover:${x}`), true) : survey(); if (!ws.on('display')) next = setHidden(next, screens, true); next = setHidden(next, ['cover', k, `cover:${k}`], false); ws.quiet(setShown(next, [...new Set([...noHeat(), 'display'])])); });
+    each('heat', x => { const on = ws.shown().includes(`heat:${x}`) && ws.on('display'); ws.setShown(on ? noHeat() : [...new Set([...noHeat(), 'display', `heat:${x}`])]); });
+    each('zbuf', x => { const z = ws.zoneOf(st.sel[0].i); change(setZone(survey(), room, z.id, { buffer: x === '' ? null : x === 'own' ? z.buffer || BUFFER.size : 0 })); });
+    if ($('p-zbuf')) { $('p-zbuf').oninput = e => { $('p-zbuf-text').textContent = formatFtIn(e.target.value * 0.0254); }; $('p-zbuf').onchange = e => change(setZone(survey(), room, st.sel[0].i, { buffer: e.target.value * 0.0254 })); }
+    if ($('p-gap')) { $('p-gap').oninput = e => { $('p-gap-text').textContent = +e.target.value ? formatFtIn(e.target.value * 0.0254) : 'none'; }; $('p-gap').onchange = e => ws.setGap(e.target.value * 0.0254); }
     each('group', list => ws.group(list.split(' '))); each('ungroup', ws.ungroup); each('pick', id => { const g = survey().calcs.groups.find(x => x.id === id); ws.select(g.kinds.filter(shows).map(kind => ({ kind, i: undefined }))); });
     click('p-group', () => ws.group()); click('p-ungroup', () => ws.ungroup(groupOf(survey(), ws.picks()[0]).id)); click('p-out', () => { const list = ws.picks(); for (const l of ['display', 'camera']) { const mine = list.filter(l === 'camera' ? isCamera : isDisplay); if (mine.length) ws.eye(mine, l); } });
     click('p-row', () => ws.row(ws.picks())); click('p-rowall', () => ws.row());

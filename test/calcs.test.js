@@ -83,7 +83,7 @@ test('display on the short wall of a 20 x 14 room: farthest corner by hand', () 
   let s = box(20, 14); const r = resolveRoom(s), w = r.walls.find(x => Math.abs(x.length - 14 * FT) < 0.01);
   s = setCalc(s, 'display', { wallId: w.id });
   const c = runCalc(s, r, 'display');
-  near(c.values.farthest / FT, Math.hypot(19, 6), 0.01); assert.equal(c.result.seats, null); // a foot in from the walls
+  near(c.values.farthest / FT, Math.hypot(20, 7), 0.01); assert.equal(c.result.seats, null); // the real corner: the buffer only changes what is flagged
   const all = setBuffer(s, { on: false }); near(runCalc(all, resolveRoom(all), 'display').values.farthest / FT, Math.hypot(20, 7), 0.01);
 });
 test('a drawn area sets the farthest viewer, is clipped to the room, and follows a corrected wall', () => {

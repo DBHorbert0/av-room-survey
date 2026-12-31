@@ -46,6 +46,7 @@ export const CALC_INPUTS = {
     { key: 'elementHeightPct', type: 'choice', label: 'Text height, share of image height', default: 3, options: [[2, '2%'], [2.5, '2.5%'], [3, '3%'], [3.5, '3.5%'], [4, '4%']], when: only('method', 'bdm') },
     { key: 'verticalPixels', type: 'choice', label: 'Display resolution', default: 2160, options: [[1080, '1080p'], [2160, '4K']], when: only('method', 'adm') },
     { key: 'desktopIn', type: 'choice', label: 'Should look at least as large as', default: 21, options: [[21, 'A 21" monitor at 28"'], [18, 'An 18" monitor at 28" (bare minimum)']], when: only('method', 'desktop') },
+    { key: 'gap', type: 'length', label: 'Gap between displays side by side', default: 0 },
   ],
   display: [
     { key: 'content', type: 'choice', hidden: true, default: 'A', options: CONTENTS.map(x => [x, `Content ${x}`]) }, // displays with the same letter mirror each other
@@ -114,7 +115,7 @@ export const CALC_INPUTS = {
 
 export const inputsOf = kind => CALC_INPUTS[baseOf(kind)];
 
-/** Coverage gaps this close to a wall do not count. */
+/** Coverage gaps this close to the edge of an area, or to a wall, are not flagged. An area can have its own distance. */
 export const BUFFER = { on: true, size: FT, most: 6 * FT };
 
 /** Says what is wrong with a file's calculator settings, or null. */
@@ -132,7 +133,7 @@ export function calcProblem(c, walls) {
   if (c.extra != null && !(Array.isArray(c.extra) && c.extra.every(validItem) && new Set(c.extra).size === c.extra.length)) return 'displays and cameras';
   const known = k => k === 'display' || k === 'camera' || (c.extra ?? []).includes(k);
   if (c.hidden != null && !(Array.isArray(c.hidden) && c.hidden.every(k => typeof k === 'string'))) return 'hidden items';
-  c.hidden = c.hidden?.filter(k => k === 'cover' || known(k.replace(/^fov:/, ''))); if (!c.hidden?.length) delete c.hidden;
+  c.hidden = c.hidden?.filter(k => k === 'cover' || known(k.replace(/^(fov|cover):/, ''))); if (!c.hidden?.length) delete c.hidden;
   if (c.groups != null && !(Array.isArray(c.groups) && c.groups.every(g => typeof g?.id === 'string' && Array.isArray(g.kinds) && g.kinds.every(k => typeof k === 'string')))) return 'groups';
   if (c.groups) { const had = new Set(); c.groups = c.groups.map(g => ({ ...g, kinds: g.kinds.filter(k => known(k) && !had.has(k) && had.add(k)) })).filter(g => g.kinds.length > 1); }
   if (!c.groups?.length) delete c.groups;

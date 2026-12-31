@@ -36,11 +36,12 @@ export const addZone = (survey, room, zone) => edit(survey, s => {
   const list = (s.calcs ??= {}).zones ??= [], id = `z${Math.max(0, ...list.map(z => +z.id.slice(1) || 0)) + 1}`;
   list.push({ ...zone, id, points: toRaw(s, room, zone.shape === 'free' ? simplify(zone.points, 0.04) : zone.points) });
 });
-/** changes: any of type, name, shape, points, radius. points are on the final plan. */
+/** changes: any of type, name, shape, points, radius, buffer (null: the same as every area). points are on the final plan. */
 export const setZone = (survey, room, id, changes) => edit(survey, s => {
   const z = s.calcs.zones.find(x => x.id === id);
   Object.assign(z, changes, changes.points ? { points: toRaw(s, room, changes.points) } : {});
   if (!z.name) delete z.name;
+  if (z.buffer == null) delete z.buffer; // back to the setting for every area
 });
 export const removeZones = (survey, ids) => edit(survey, s => { s.calcs.zones = s.calcs.zones.filter(z => !ids.includes(z.id)); });
 /** changes: tile, turned or edge; null takes the grid out. Ceiling items placed by hand move to the nearest tile middle. */
@@ -70,7 +71,7 @@ export const removeItem = (survey, kind, at = {}) => edit(survey, s => {
   if (rename && placed[next]) placed[kind] = placed[next]; else delete placed[kind];
   delete placed[gone];
   c.extra = c.extra.filter(k => k !== gone);
-  const to = k => { const own = k.replace(/^fov:/, ''), pre = k.slice(0, k.length - own.length); return own === kind ? null : rename && own === next ? pre + kind : k; };
+  const to = k => { const own = k.replace(/^(fov|cover):/, ''), pre = k.slice(0, k.length - own.length); return own === kind ? null : rename && own === next ? pre + kind : k; };
   if (c.hidden) c.hidden = c.hidden.map(to).filter(Boolean);
   if (c.groups) c.groups = c.groups.map(g => ({ ...g, kinds: g.kinds.map(to).filter(Boolean) })).filter(g => g.kinds.length > 1);
 });
@@ -95,14 +96,14 @@ export const combineZones = (survey, ids) => edit(survey, s => {
   const list = s.calcs.zones, some = ids.map(id => list.find(z => z.id === id)).filter(Boolean), [first] = some;
   if (some.length < 2 || some.some(z => z.type !== first.type)) return;
   const parts = some.flatMap(partsOf), name = some.find(z => z.name)?.name;
-  const one = { id: first.id, type: first.type, shape: 'group', points: parts.flatMap(p => p.points), parts: parts.map(p => ({ shape: p.shape, n: p.points.length, ...(p.radius ? { radius: p.radius } : {}) })), ...(name ? { name } : {}) };
+  const one = { id: first.id, type: first.type, shape: 'group', points: parts.flatMap(p => p.points), parts: parts.map(p => ({ shape: p.shape, n: p.points.length, ...(p.radius ? { radius: p.radius } : {}) })), ...(name ? { name } : {}), ...(first.buffer != null ? { buffer: first.buffer } : {}) };
   s.calcs.zones = list.filter(z => z === first || !some.includes(z)).map(z => (z === first ? one : z));
 });
 /** The areas it was made of, as separate areas again. The first keeps the id and the name. */
 export const separateZone = (survey, id) => edit(survey, s => {
   const list = s.calcs.zones, z = list.find(x => x.id === id);
   let n = Math.max(0, ...list.map(x => +x.id.slice(1) || 0));
-  s.calcs.zones = list.flatMap(x => (x !== z ? [x] : partsOf(z).map((p, i) => ({ id: i ? `z${++n}` : id, type: z.type, shape: p.shape, points: p.points, ...(p.radius ? { radius: p.radius } : {}), ...(z.name && !i ? { name: z.name } : {}) }))));
+  s.calcs.zones = list.flatMap(x => (x !== z ? [x] : partsOf(z).map((p, i) => ({ id: i ? `z${++n}` : id, type: z.type, shape: p.shape, points: p.points, ...(p.radius ? { radius: p.radius } : {}), ...(z.name && !i ? { name: z.name } : {}), ...(z.buffer != null ? { buffer: z.buffer } : {}) }))));
 });
 
 /** Points on the resolved plan -> stored points, against the walls as scanned. */

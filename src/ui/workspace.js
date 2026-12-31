@@ -7,7 +7,7 @@ import { ZONE_TYPES, zoneOutlines, zoneBorder, shapeFrom, zoneOutline, zoneDims,
 import { ceilingGrid, tileSpot, landAll, tileStep, apart } from '../model/ceiling.js';
 import { alignPoints, spacePoints, boxTakes } from '../model/arrange.js';
 import { snapPoint, snapAlong, snapCorner, distances, planFrame } from '../model/snap.js';
-import { runAll, kindsOf, nearestWall, sideBySide, GAP } from '../calculators/survey-calcs.js';
+import { runAll, kindsOf, nearestWall, sideBySide, gapOf } from '../calculators/survey-calcs.js';
 import { resolveRoom } from '../model/resolve.js';
 import { formatFtIn, formatArea } from '../model/units.js';
 import { drawPlan, colorOf } from '../drawing/coverage.js';
@@ -266,7 +266,7 @@ export function workspace(ui) {
     // One wall's worth of displays and cameras can go to another wall together. With anything else along, they stay on theirs.
     const from = g.walls[hit.kind], list = Object.entries(g.walls), whole = list.length === moving.length && list.every(([, x]) => x.w === from.w);
     const n = whole ? nearestWall(room, p) : { w: from.w, t: spotOn(from.w, p) }, w = n.w, all = now().all;
-    const beside = moving.length > 1 || !isDisplay(hit.kind) ? [] : kinds(isDisplay).filter(k => k !== hit.kind && all[k].result.wall.id === w.id && !loose(k)).flatMap(k => { const q = all[k].result, d = q.chosen.width / 2 + from.half + GAP; return [-d, d].map(x => spotOn(w, q.center) + x); });
+    const beside = moving.length > 1 || !isDisplay(hit.kind) ? [] : kinds(isDisplay).filter(k => k !== hit.kind && all[k].result.wall.id === w.id && !loose(k)).flatMap(k => { const q = all[k].result, d = q.chosen.width / 2 + from.half + gapOf(g.base); return [-d, d].map(x => spotOn(w, q.center) + x); });
     const r = st.snap ? snapAlong(n.t, { wall: w, points: [...g.items, ...tables(room)], beside, tolerance: tolerance() }) : { along: n.t, guides: [] };
     let at = r.along;
     if (whole && list.length > 1) { const lo = Math.min(...list.map(([, x]) => x.t - x.half - from.t)), hi = Math.max(...list.map(([, x]) => x.t + x.half - from.t)); if (hi - lo <= w.length) at = Math.max(-lo, Math.min(w.length - hi, at)); } // the ends of the group stay on the wall
@@ -493,16 +493,23 @@ export function workspace(ui) {
     change(next);
   }
   /** Without a list: every display on the first one's kind of place. Sizes can depend on the place, so it settles in a few rounds. */
-  function row(list) {
+  function row(list, start = survey()) {
     const all = kinds(isDisplay), pickd = list ?? all.filter(k => loose(k) === loose(all[0]));
-    let next = survey();
+    let next = start;
     for (let i = 0; i < 4; i++) {
       const room = resolveRoom(next), r = sideBySide(next, room, pickd);
       if (r.error) return say(r.error);
       if (!i) for (const k of all) if (!pickd.includes(k) && !loose(k) && next.calcs?.[k]?.along == null) next = setCalc(next, k, placeOf(k));
       for (const [k, to] of Object.entries(r.places)) next = Array.isArray(to) ? setCalc(setPlaced(next, room, k, [to]), k, { facing: angleOf(r.wall.out.map(x => -x)) }) : setCalc(next, k, { wallId: r.wall.id, along: to });
     }
-    change(show(next, 'display'), 'Side by side, 6 inches apart.');
+    const gap = gapOf(next); change(show(next, 'display'), gap ? `Side by side, ${formatFtIn(gap)} apart.` : 'Side by side, with no gap.');
+  }
+  /** A new gap. Displays that stand side by side now move to it, the others stay. */
+  function setGap(gap) {
+    const was = gapOf(survey()), next = setCalc(survey(), 'view', { gap: gap || null }), { all } = now(), list = kinds(isDisplay), first = list[0] && all[list[0]].result.wall;
+    const row0 = list.map(k => ({ k, r: all[k].result })).filter(({ r }) => (first.mount ? !!r.wall.mount : r.wall === first)).map(x => ({ ...x, t: (x.r.center[0] - first.a[0]) * first.u[0] + (x.r.center[1] - first.a[1]) * first.u[1], half: x.r.chosen.width / 2 })).sort((p, q) => p.t - q.t);
+    const tight = row0.filter((x, i) => [row0[i - 1], row0[i + 1]].some(y => y && Math.abs(Math.abs(y.t - x.t) - x.half - y.half - was) < 0.02));
+    if (tight.length > 1) row(tight.map(x => x.k), next); else change(next);
   }
   const picks = () => st.sel.filter(x => fixture(x.kind)).map(x => x.kind);
   /** The selected displays and cameras when they are not yet one group of their own. */
@@ -534,6 +541,6 @@ export function workspace(ui) {
     e.preventDefault();
   });
 
-  const panel = planPanel(ui, { st, now, on, shown, select, setTool, refresh, remove, removable, movable, followers, arrange, addMore, drop, canRemove, setMount, row, picks, groupable, group, ungroup, eye, flip, loose, alike, combine, separate, centerInTiles, spots, zoneOf, show, setShown: keys => quiet(setShown(survey(), keys)) });
+  const panel = planPanel(ui, { st, now, on, shown, select, setTool, refresh, remove, removable, movable, followers, arrange, addMore, drop, canRemove, setMount, row, setGap, picks, groupable, group, ungroup, eye, flip, loose, alike, combine, separate, centerInTiles, spots, zoneOf, show, quiet, setShown: keys => quiet(setShown(survey(), keys)) });
   return { draw };
 }

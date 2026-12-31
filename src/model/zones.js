@@ -97,7 +97,7 @@ export function zoneProblem(list) {
       const p = z.parts;
       if (!Array.isArray(p) || p.length < 2 || !p.every(x => x && Number.isInteger(x.n) && x.n > 0) || !Array.isArray(z.points) || p.reduce((n, x) => n + x.n, 0) !== z.points.length || zoneProblem(partsOf(z).map((x, i) => ({ ...x, id: String(i), type: z.type })))) return 'areas';
     }
-    if (!z || typeof z !== 'object' || typeof z.id !== 'string' || ids.has(z.id) || !ZONE_TYPES[z.type] || !['rect', 'square', 'circle', 'free', 'group'].includes(z.shape) || (z.name != null && typeof z.name !== 'string')) return 'areas';
+    if (!z || typeof z !== 'object' || typeof z.id !== 'string' || ids.has(z.id) || !ZONE_TYPES[z.type] || !['rect', 'square', 'circle', 'free', 'group'].includes(z.shape) || (z.name != null && typeof z.name !== 'string') || (z.buffer != null && !(num(z.buffer) && z.buffer >= 0 && z.buffer < 10))) return 'areas';
     ids.add(z.id);
     if (!Array.isArray(z.points) || !z.points.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) return 'areas';
     if (z.shape === 'circle' ? !(z.points.length === 1 && num(z.radius) && z.radius > 0) : z.shape === 'group' ? false : z.shape === 'free' ? z.points.length < 3 : z.points.length !== 4) return 'areas';

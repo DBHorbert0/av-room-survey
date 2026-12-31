@@ -1,6 +1,7 @@
 // Speaker and microphone layouts for a listening area of any shape. Meters. No interface code.
-// An area is { points, grid, inside, bounds, size }: `points` samples it, edges included, so distances
-// and coverage are measured on the shape itself and not on a rectangle around it.
+// An area is { points, flags?, grid, inside, bounds, size }: `points` samples it, edges included, so distances
+// and coverage are measured on the shape itself and not on a rectangle around it. Coverage is judged on `flags`, the
+// points left after a buffer along the edges. Layouts are worked out for all of it.
 // This is design-intent geometry, not acoustic prediction.
 import { coverageDiameter, maxSpacing, LEVEL_TABLE, DEFAULTS as SPK } from './speakers.js';
 import { DEFAULTS as MIC } from './microphones.js';
@@ -79,6 +80,7 @@ export function speakersInArea(area, { speakerHeight, earHeight = SPK.earHeight,
     best.positions = prune(best.positions, (list) => covered(area.points, list, r) >= best.covered - 0.001, kept);
     best.covered = covered(area.points, best.positions, r);
   }
+  best.covered = covered(area.flags ?? area.points, best.positions, r);
   const warnings = [], [levelGainDb, levelVariationDb] = LEVEL_TABLE[pattern][density];
   if (coverageAngle > 120) warnings.push('Above 120 degrees the level at the edge of each circle drops by more than 6 dB. Use the listening-plane angle from the data sheet.');
   if (density === 'edge') warnings.push('Edge to edge leaves gaps between circles by design.');
@@ -88,7 +90,7 @@ export function speakersInArea(area, { speakerHeight, earHeight = SPK.earHeight,
 
 /** The same results for speakers someone placed by hand. */
 export function speakersAt(area, positions, { speakerHeight, earHeight = SPK.earHeight, coverageAngle = SPK.coverageAngle }) {
-  const diameter = coverageDiameter({ speakerHeight, earHeight, coverageAngle }), share = covered(area.points, positions, diameter / 2);
+  const diameter = coverageDiameter({ speakerHeight, earHeight, coverageAngle }), share = covered(area.flags ?? area.points, positions, diameter / 2);
   return { positions, count: positions.length, diameter, covered: share, warnings: share < 0.99 ? ['Part of the area is outside every coverage circle.'] : [] };
 }
 
@@ -97,7 +99,7 @@ export function arraysAt(area, positions, { micHeight, mouthHeight = MIC.mouthHe
   if (micHeight <= mouthHeight) throw new RangeError('The microphone must be above the talkers');
   const drop = micHeight - mouthHeight, reach = Math.sqrt(Math.max(0, maxTalkerDistance ** 2 - drop ** 2)), warnings = [];
   const farthest = positions.length ? Math.hypot(Math.sqrt(Math.max(...area.points.map((p) => nearest(p, positions)[1]))), drop) : null;
-  if (farthest == null || farthest > maxTalkerDistance + 1e-6) warnings.push('Some talkers are beyond the distance limit.');
+  if (farthest == null || covered(area.flags ?? area.points, positions, reach) < 1) warnings.push('Some talkers are beyond the distance limit.');
   if (micHeight > MIC.maxMountHeight + 0.01) warnings.push('Mounted above 12 ft, the height Shure gives for most rooms. Consider hanging the microphone lower.');
   return { positions, count: positions.length, farthest, reach, drop, warnings };
 }

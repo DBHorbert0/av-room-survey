@@ -1,9 +1,9 @@
 // Plans with calculator results on them, for the screen and the report. No interface code.
 import { insideWalls } from '../model/geometry.js';
 import { formatFtIn, formatArea } from '../model/units.js';
-import { ZONE_TYPES, zoneSize, zoneOutlines, zoneBorder } from '../model/zones.js';
+import { ZONE_TYPES, zoneSize, zoneOutlines, zoneBorder, inZone } from '../model/zones.js';
 import { baseOf, isDisplay, isCamera, suffix } from '../model/kinds.js';
-import { displaysTogether, camerasTogether } from '../calculators/together.js';
+import { displaysTogether, camerasTogether, stretchAt } from '../calculators/together.js';
 import { viewBand } from '../calculators/display.js';
 import { TILES, tileLines, tileSplits } from '../model/ceiling.js';
 import { Sheet, INK, GREY, LIGHT, RED, WHITE } from './sheet.js';
@@ -17,7 +17,12 @@ const DISPLAYS = ['#1f2a44', '#b5179e', '#00838f', '#7a5a00', '#5b6065', '#3f51b
 export const colorOf = kind => (isDisplay(kind) ? DISPLAYS[((+suffix(kind) || 1) - 1) % DISPLAYS.length] : COLORS[baseOf(kind)]);
 /** The 4/6/8 rule on the plan: [times the image height, color, what it is good for]. */
 export const BANDS = [[4, '#0b7a55', 'analytical, basic and passive use'], [6, '#e0a100', 'basic and passive use'], [8, '#c2570c', 'passive use']];
-const ALPHA = 0.25;
+const ALPHA = 0.25, HEAT_ALPHA = 0.5;
+/** The heatmap: [up to this share of the farthest seat allowed, color, words]. */
+export const HEAT = [[0.5, '#0b7a55', 'Up to half the farthest seat allowed'], [0.75, '#7fae2e', 'Up to three quarters'], [1, '#e0a100', 'Up to the farthest seat allowed'], [1.25, '#e0661b', 'Up to a quarter too far'], [Infinity, '#b3261b', 'Farther than that'], [null, '#7a8288', 'Too far to the side, or behind it']];
+const heatColor = q => (q === Infinity ? HEAT.at(-1) : HEAT.find(([most]) => q <= most + 1e-6))[1];
+/** The content whose heatmap is among the layers: A, B, all, or null. */
+export const heatOf = layers => layers.find(k => /^heat:/.test(k))?.slice(5) ?? null;
 /** Results that are not hidden one by one. */
 const found = (calcs, test, hidden = []) => Object.keys(calcs).filter(k => test(k) && calcs[k].result && !hidden.includes(k));
 const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -34,7 +39,9 @@ export function planKey(all, layers, room, hidden = []) {
   add('table', r.table?.spots && count(r.table.count, 'table microphone'));
   if (layers.includes('camera')) for (const k of cams) { const room = baseOf(k) === 'camera'; out.push({ key: k, color: colorOf(k), text: `${named(k, room ? 'Camera' : baseOf(k) === 'vipcam' ? 'VIP camera' : 'Presenter camera')}, ${+r[k].hfov.toFixed(1)} degree view${room && !hidden.includes(`fov:${k}`) ? '. Red dots are out of view' : ''}` }); }
   add('tiles', room.ceiling && room.walls.length && `Ceiling tiles, ${TILES[room.ceiling.tile]}. ${room.ceiling.edge ? 'Edge tiles as entered' : 'Assumed centered'}`);
-  if (screens.length && layers.includes('display') && !hidden.includes('cover')) {
+  const heat = heatOf(layers), has = heat && (heat === 'all' || screens.some(k => r[k].content === heat));
+  if (screens.length && layers.includes('display') && has) HEAT.forEach(([, color, text], i) => out.push({ key: `heat${i}`, color, text: i ? text : `Heatmap of ${heat === 'all' ? 'every content' : `content ${heat}`}. ${text}` }));
+  else if (screens.length && layers.includes('display') && !hidden.includes('cover') && screens.some(k => !hidden.includes(`cover:${k}`))) {
     const { mode } = r[screens[0]], many = new Set(screens.map(k => r[k].content)).size > 1, reach = r[screens[0]].reaches.find(m => m.key === mode);
     if (mode === 'ratio') for (const [x, color, use] of BANDS) out.push({ key: `band${x}`, color, text: `Within ${x}x image height: ${use}` });
     else out.push({ key: 'band', color: COLORS[mode], text: `Viewing coverage, ${reach.label}` });
@@ -59,7 +66,8 @@ const spotsOf = (kind, c) => {
 /**
  * Draws the room and the chosen layers inside the box x, y, w, h.
  * calcs: { kind: result of runCalc }. fixed: keep the scale of the room alone, so it holds still while items move.
- * hidden: displays and cameras left out one by one, 'fov:camera' for a camera's view only, 'cover' for the display coverage.
+ * layers can hold 'heat:A' for a heatmap of one content, or 'heat:all'. It takes the place of the coverage cones.
+ * hidden: displays and cameras left out one by one, 'fov:camera' for a camera's view only, 'cover:display' for one display's coverage, 'cover' for all of it.
  * view: { k, c: plan point in the middle } to zoom. font: size of the words on it.
  * -> { P: plan meters to points, k: points for each meter, c: plan point in the middle, fit: k that shows it all }
  */
@@ -79,13 +87,24 @@ export function drawPlan(s, box, room, calcs, layers, { fixed = false, pad = 16,
     for (const ring of zoneOutlines(z)) s.poly(ring.map(P), { fill, stroke: group ? null : color, w: 0.9, dash: [4, 2] });
     if (group) for (const [p, q] of zoneBorder(z)) s.line(...P(p), ...P(q), { stroke: color, w: 0.9, dash: [4, 2] });
   }
-  const screens = on('display') ? found(calcs, isDisplay, hidden) : [], covers = hidden.includes('cover') ? [] : screens, bandLabels = [];
+  const screens = on('display') ? found(calcs, isDisplay, hidden) : [], heat = heatOf(layers), heated = heat && (heat === 'all' || screens.some(d => calcs[d].result.content === heat)), covers = heated || hidden.includes('cover') ? [] : screens.filter(d => !hidden.includes(`cover:${d}`)), bandLabels = [];
   const clear = (p, d) => Math.min(Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ), ...room.edges.flatMap(({ a, b: e }) => { // how far the room goes that way
     const f = [e[0] - a[0], e[1] - a[1]], den = d[0] * f[1] - d[1] * f[0], q = [a[0] - p[0], a[1] - p[1]];
     if (Math.abs(den) < 1e-9) return [];
     const t = (q[0] * f[1] - q[1] * f[0]) / den, u = (q[0] * d[1] - q[1] * d[0]) / den;
     return t > 0.01 && u >= 0 && u <= 1 ? [t] : [];
   }));
+  if (heated) { // cells of one color in a row are drawn as one
+    const list = screens.map(d => calcs[d].result), step = Math.max(0.1, (b.maxX - b.minX) / 120, (b.maxZ - b.minZ) / 120), free = p => (!room.closed || insideWalls(p, room.edges)) && !room.zones.some(z => z.type === 'exclude' && inZone(p, z));
+    for (let z = room.bounds.minZ; z < room.bounds.maxZ - 0.01; z += step) {
+      let from = null, was = null; const end = x => { if (was) s.poly([[from, z], [x, z], [x, Math.min(room.bounds.maxZ, z + step)], [from, Math.min(room.bounds.maxZ, z + step)]].map(P), { fill: was, alpha: HEAT_ALPHA, stroke: null }); };
+      for (let x = room.bounds.minX; ; x += step) {
+        const last = x >= room.bounds.maxX - 0.01, p = [x + step / 2, z + step / 2], color = !last && free(p) ? heatColor(stretchAt(list, heat, p)) : null;
+        if (color !== was) { end(Math.min(x, room.bounds.maxX)); from = x; was = color; }
+        if (last) break;
+      }
+    }
+  }
   const corners = room.edges.map(e => e.a);
   for (const d of covers) {
     const r = calcs[d].result, own = r.reaches.find(m => m.key === r.mode), rings = r.mode === 'ratio' ? BANDS.map(([x, color], i) => ({ near: r.chosen.height * (BANDS[i - 1]?.[0] ?? 0), far: r.chosen.height * x, color, label: `${x}x` })) : [{ near: 0, far: r.farthestForChosen, color: COLORS[r.mode], label: own.label }];

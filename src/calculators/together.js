@@ -1,5 +1,5 @@
 // What several displays or cameras cover between them. Works on finished results. No interface code.
-import { inView } from './display.js';
+import { inView, viewStretch } from './display.js';
 
 const same = p => `${p[0].toFixed(3)},${p[1].toFixed(3)}`;
 /**
@@ -12,6 +12,14 @@ export function displaysTogether(results) {
   const groups = ids.map(content => { const list = results.filter(r => r.content === content), seen = viewers.map(p => list.some(r => inView(r, p))); return { content, seen, share: seen.filter(Boolean).length / viewers.length }; });
   const missed = viewers.filter((_, i) => groups.some(g => !g.seen[i]));
   return { groups: groups.map(({ content, share }) => ({ content, share })), share: 1 - missed.length / viewers.length, missed };
+}
+/**
+ * How well one content is seen at p: the best of the displays showing it. content 'all': the worst of the contents,
+ * as someone needs each of them. -> 0 at the display, 1 at the farthest seat its method allows, Infinity where nothing can be seen
+ */
+export function stretchAt(results, content, p) {
+  const ids = content === 'all' ? [...new Set(results.map(r => r.content))] : [content];
+  return Math.max(...ids.map(id => Math.min(...results.filter(r => r.content === id).map(r => viewStretch(r, p)))));
 }
 /** Room cameras: someone is missed only when no camera shows them. */
 export function camerasTogether(results) {
