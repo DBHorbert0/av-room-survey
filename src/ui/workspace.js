@@ -23,7 +23,7 @@ export const describe = z => { const d = zoneDims(z); return d ? (d.length === 1
 
 /** ui: the shared screen helpers from app.js. */
 export function workspace(ui) {
-  const { $, change, quiet, say, survey } = ui;
+  const { $, change, quiet, say, survey, store } = ui;
   // tool: select, area, tiles or one of ITEM. open: cards that are open, items: displays and cameras whose section is open. touch: the last press was a finger or Pencil.
   // sel: what is selected, as { kind, i }; for an area kind is 'zone' and i its id. view: the zoom, null to fit the room.
   const st = { tool: 'select', shape: 'rect', type: 'attendee', snap: true, items: new Set(), spot: 'far', touch: matchMedia('(pointer: coarse)').matches, sel: [], open: new Set(), view: null };
@@ -117,11 +117,44 @@ export function workspace(ui) {
   function measure() {
     const w = Math.round($('w-canvas').clientWidth), b = now().room.bounds;
     if (!w || !b) { size = null; return; }
-    const most = window.innerWidth <= 900 ? window.innerHeight * 0.42 : window.innerHeight - 190;
-    size = { w, h: Math.round(Math.max(220, Math.min(most, (w - 68) * Math.max(b.maxZ - b.minZ, 1) / Math.max(b.maxX - b.minX, 1) + 68 + FOOT))) };
+    const [least, most] = tallness(), own = dims[side('tall', 'low')];
+    size = { w, h: Math.round(own ? Math.max(least, Math.min(most, own * window.innerHeight)) : Math.max(220, Math.min(wide() ? window.innerHeight - 190 : window.innerHeight * 0.42, (w - 68) * Math.max(b.maxZ - b.minZ, 1) / Math.max(b.maxX - b.minX, 1) + 68 + FOOT))) };
+  }
+
+  // ---- Size on the page ----
+  // Kept on this device, not in the survey. cards: width of the cards beside the plan, in pixels.
+  // tall and low: height of the plan as a share of the window, beside the cards and above them.
+  let dims = {}; try { dims = JSON.parse(store.get('av-survey-plan-size')) ?? {}; } catch { /* start with the usual size */ }
+  const wide = () => window.innerWidth > 900, side = (a, b) => (wide() ? a : b);
+  const tallness = () => [180, Math.max(220, window.innerHeight - side(110, 260))]; // on a phone some of the cards stay in sight
+  function resized(next, keep = true) {
+    dims = next;
+    if (dims.cards) document.body.style.setProperty('--cards', `${dims.cards}px`); else document.body.style.removeProperty('--cards');
+    if ($('w-canvas')) { measure(); paint(); }
+    if (keep) store.set('av-survey-plan-size', JSON.stringify(dims));
+  }
+  /** An edge of the plan that can be dragged, moved with the arrow keys, or put back with a double click or two taps. */
+  function edge(id, across) {
+    const el = $(id), key = () => (across ? 'cards' : side('tall', 'low')), at = e => (across ? e.clientX : e.clientY);
+    const now = () => (across ? $('calcs').clientWidth : size.h);
+    const to = (px, keep) => { const [a, b] = across ? [300, window.innerWidth - 440] : tallness(), v = Math.round(Math.max(a, Math.min(b, px))); resized({ ...dims, [key()]: across ? v : v / window.innerHeight }, keep); };
+    let from = null, last = 0;
+    el.onpointerdown = e => { if (e.button || !size) return; e.preventDefault(); el.setPointerCapture(e.pointerId); from = { at: at(e), px: now(), moved: false }; };
+    el.onpointermove = e => { if (!from) return; const d = at(e) - from.at; if (!from.moved && Math.abs(d) < 4) return; from.moved = true; to(from.px + (across ? -d : d), false); };
+    el.onpointerup = el.onpointercancel = e => {
+      if (!from) return;
+      const { moved } = from, again = e.timeStamp - last < 400; from = null; last = moved || again ? 0 : e.timeStamp;
+      if (moved) resized(dims); else if (again) resized({ ...dims, [key()]: undefined });
+    };
+    el.onkeydown = e => {
+      const step = (across ? { ArrowLeft: 1, ArrowRight: -1 } : { ArrowDown: 1, ArrowUp: -1 })[e.key];
+      if (step && size) { e.preventDefault(); e.stopPropagation(); to(now() + step * 24); }
+    };
   }
   function build() {
-    $('plan').innerHTML = `<div id="w-top"><p id="w-note"></p><button type="button" id="w-done"></button></div><div id="w-canvas"><div class="under"><button type="button" id="w-undo">Undo</button><button type="button" id="w-snap">Snap</button></div><div class="zoom"><button type="button" id="w-fit">Fit</button><button type="button" id="w-out" aria-label="Zoom out">−</button><button type="button" id="w-in" aria-label="Zoom in">+</button></div></div>`;
+    $('plan').innerHTML = `<div id="w-top"><p id="w-note"></p><button type="button" id="w-done"></button></div><div id="w-canvas"><div class="under"><button type="button" id="w-undo">Undo</button><button type="button" id="w-snap">Snap</button></div><div class="zoom"><button type="button" id="w-fit">Fit</button><button type="button" id="w-out" aria-label="Zoom out">−</button><button type="button" id="w-in" aria-label="Zoom in">+</button></div></div><div id="w-low" class="edge" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Height of the plan" title="Drag to resize. Double click to reset."></div><div id="w-side" class="edge" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the plan" title="Drag to resize. Double click to reset."></div>`;
+    edge('w-low', false); edge('w-side', true); resized(dims, false);
+    window.addEventListener('resize', () => { if (active() && size && wide()) { measure(); paint(); } });
     $('w-done').onclick = () => setTool('select');
     $('w-snap').onclick = () => { st.snap = !st.snap; refresh(); };
     $('w-undo').onclick = () => $('undo').click();
