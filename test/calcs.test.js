@@ -4,9 +4,8 @@ import * as d from '../src/calculators/display.js';
 import * as m from '../src/calculators/microphones.js';
 import { layoutSpeakers } from '../src/calculators/speakers.js';
 import { sampleArea, speakersInArea, arraysInArea } from '../src/calculators/area.js';
-import { runCalc } from '../src/calculators/survey-calcs.js';
+import { runCalc, runAll } from '../src/calculators/survey-calcs.js';
 import { calcText } from '../src/calculators/calc-text.js';
-import { CALC_INPUTS } from '../src/model/calc-inputs.js';
 import { setCalc, addZone, setInReport, simplify } from '../src/model/calcs.js';
 import { readSurvey, surveyFromSegments, setDim } from '../src/model/survey.js';
 import { resolveRoom } from '../src/model/resolve.js';
@@ -102,7 +101,7 @@ test('a drawn area sets the farthest viewer, is clipped to the room, and follows
 test('every calculator gives words for the sample room and prints in the report only when ticked', () => {
   let s = sampleSurvey(); const r = resolveRoom(s), words = s => reportSet(s).sheets.flatMap(x => x.items).filter(i => i.t === 'text').map(i => i.s);
   assert.ok(!words(s).includes('AV calculations'));
-  for (const kind of Object.keys(CALC_INPUTS)) {
+  for (const kind of Object.keys(runAll(s, r))) {
     const t = calcText(runCalc(s, r, kind));
     assert.equal(t.error, undefined, t.error); assert.ok(!/undefined|NaN|\?/.test(JSON.stringify(t)), JSON.stringify(t));
     s = setInReport(s, kind, true);

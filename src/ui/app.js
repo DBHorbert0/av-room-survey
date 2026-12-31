@@ -193,7 +193,7 @@ function addItem(kind = 'door') {
 const photos = photoViews({ $, esc, dialog, actions, change, survey: () => survey, say });
 const items = siteItems({ $, esc, photos, dialog, lengthBoxes, readOr, actions, measured, change, survey: () => survey, room: () => drawn.room });
 
-const plan = workspace({ $, esc, dialog, lengthBoxes, readOr, actions, change, quiet, survey: () => survey, room: () => drawn.room });
+const plan = workspace({ $, esc, dialog, lengthBoxes, readOr, actions, change, quiet, say, survey: () => survey, room: () => drawn.room });
 
 const items_ = n => `${n} ${n === 1 ? 'item' : 'items'} of furniture or equipment`;
 async function openFiles(files) {

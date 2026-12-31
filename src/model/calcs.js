@@ -4,6 +4,7 @@
 import { edit, wallEnds } from './survey.js';
 import { follow } from './geometry.js';
 import { REPORT_KEYS } from './calc-inputs.js';
+import { landAll } from './ceiling.js';
 
 /** changes: { field: value }; null goes back to the default or to the survey's own value. */
 export const setCalc = (survey, kind, changes) => edit(survey, s => {
@@ -38,7 +39,15 @@ export const setZone = (survey, room, id, changes) => edit(survey, s => {
   if (!z.name) delete z.name;
 });
 export const removeZones = (survey, ids) => edit(survey, s => { s.calcs.zones = s.calcs.zones.filter(z => !ids.includes(z.id)); });
-export const setCeiling = (survey, changes) => edit(survey, s => { const c = s.calcs ??= {}; c.ceiling = { tile: '2x2', ...c.ceiling, ...changes }; });
+/** changes: tile, turned or edge; null takes the grid out. Ceiling items placed by hand move to the nearest tile middle. */
+export function setCeiling(survey, room, changes) {
+  let next = edit(survey, s => { const c = s.calcs ??= {}; if (changes) c.ceiling = { tile: '2x2', ...c.ceiling, ...changes }; else delete c.ceiling; });
+  if (changes) { const at = { ...room, ceiling: next.calcs.ceiling }, used = []; for (const kind of CEILING_ITEMS) if (room.placed[kind]?.length) { const to = landAll(at, room.placed[kind], used); used.push(...to); next = setPlaced(next, room, kind, to); } }
+  return next;
+}
+export const CEILING_ITEMS = ['arrays', 'speakers'];
+/** Adds one of EXTRA_CAMERAS, or takes it out with its settings. */
+export const setExtra = (survey, kind, on) => edit(survey, s => { const c = s.calcs ??= {}; c.extra = [...(c.extra ?? []).filter(k => k !== kind), ...(on ? [kind] : [])]; if (!on) delete c[kind]; });
 
 /** Points on the resolved plan -> stored points, against the walls as scanned. */
 function toRaw(s, room, points) {

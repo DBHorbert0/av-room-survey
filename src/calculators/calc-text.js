@@ -3,7 +3,7 @@ import { formatFtIn, formatArea } from '../model/units.js';
 import { METHODS } from './display.js';
 import { ZONE_TYPES } from '../model/zones.js';
 
-export const CALC_NAMES = { display: 'Display size', speakers: 'Ceiling speakers', arrays: 'Ceiling microphone arrays', table: 'Table microphones', camera: 'Camera view' };
+export const CALC_NAMES = { display: 'Display size', speakers: 'Ceiling speakers', arrays: 'Ceiling microphone arrays', table: 'Table microphones', camera: 'Camera view', vipcam: 'VIP camera', prescam: 'Presenter camera' };
 export const INTENT = 'Design-intent geometry only. This does not predict loudness, speech clarity or room acoustics.';
 const ft = m => formatFtIn(m), inches = m => `${Math.round(m / 0.0254)}"`, pct = v => `${Math.floor(v * 100 + 0.01)}%`, many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const panel = r => (r.tech === 'panel' ? (r.usedIn ? `${r.usedIn}" panel` : `Image ${inches(r.chosen.diagonal)} diagonal`) : `${r.usedIn}" ${r.tech === 'dvled' ? 'LED wall' : 'projected image'}`);
@@ -19,7 +19,22 @@ export function calcText(c) {
   return { title, ...base, rows: [...base.rows, ...(where ? [where] : [])], warnings: r.warnings };
 }
 
+const aimWords = a => (Math.abs(a) < 0.5 ? 'Straight out' : `${Math.round(Math.abs(a))} degrees toward the ${a > 0 ? 'right' : 'left'} corner`);
+const tiltWords = t => (Math.abs(t) < 0.05 ? 'level' : `${Math.abs(t)} degree${Math.abs(t) === 1 ? '' : 's'} ${t > 0 ? 'up' : 'down'}`);
+const extraCamera = (r, v, c) => ({
+  headline: r.seen >= 0.995 ? 'Whole area in view' : `${pct(r.seen)} of the area in view`,
+  rows: [
+    ['Field of view', `${r.hfov} degrees wide, ${Math.round(r.verticalFov)} high${v.hfov === 'auto' ? ', to fit the area' : ''}`],
+    ...(r.room && r.room > r.hfov * 1.05 ? [['Zoom', `${(Math.tan(r.room * Math.PI / 360) / Math.tan(r.hfov * Math.PI / 360)).toFixed(1)}x closer than the room camera's ${r.room} degrees`]] : []),
+    ['Detail at the far side', r.density == null ? '-' : `${Math.round(r.density * 0.3048)} pixels per foot`],
+    ['Camera', `Wall ${r.wall.label}, ${ft(v.along)} from left corner${c.why.along ? `, ${c.why.along}` : ''}`],
+    ['Lens height', `${ft(v.height)}${c.why.height ? `, ${c.why.height}` : ''}`], ['Aim and tilt', `${aimWords(r.pan)}, ${tiltWords(r.tilt)}`],
+  ],
+  notes: [`Shows each person from ${ft(v.low)} to ${ft(v.headTop)}. The view fits the area with a tenth to spare.`, 'Check that the camera can zoom this far, and that its data sheet gives the horizontal field of view.', 'People blocking each other and lens distortion are not checked. The picture is 16:9.'],
+});
+
 const TEXT = {
+  vipcam: extraCamera, prescam: extraCamera,
   display(r, v, c) {
     const s = r.seats, L = r.light, D = r.led, guess = c.from.wallId === 'survey' ? `, ${c.why.wallId}` : '';
     const how = { ratio: `, ${v.ratio}x image height`, bdm: `, text at ${v.elementHeightPct}%`, adm: `, ${v.verticalPixels} rows`, desktop: `, ${v.desktopIn}" monitor`, legrand: '' }[v.method];
@@ -61,8 +76,7 @@ const TEXT = {
     };
   },
   camera(r, v, c) {
-    const all = r.seen >= 0.995, aim = a => (Math.abs(a) < 0.5 ? 'Straight out' : `${Math.round(Math.abs(a))} degrees toward the ${a > 0 ? 'right' : 'left'} corner`);
-    const tilt = Math.abs(r.tilt) < 0.05 ? 'level' : `${Math.abs(r.tilt)} degree${Math.abs(r.tilt) === 1 ? '' : 's'} ${r.tilt > 0 ? 'up' : 'down'}`;
+    const all = r.seen >= 0.995;
     return {
       headline: all ? 'Everyone in view' : `${pct(r.seen)} of the area in view`,
       rows: [
@@ -71,9 +85,9 @@ const TEXT = {
         ['Width needed here', r.neededHfov == null ? 'No lens can do it: part of the area is beside or behind the camera' : `${Math.ceil(r.neededHfov - 0.01)} degrees`],
         ['Camera', `Wall ${r.wall.label}, ${ft(v.along)} from left corner${c.why.along ? `, ${c.why.along}` : ''}`],
         ['Lens height', `${ft(v.height)}${c.why.height ? `, ${c.why.height}` : ''}`],
-        ...(r.display ? [['Display', `${ft(r.display.bottom)} to ${ft(r.display.top)} above floor${r.link === 'below' ? ', set by the camera' : ''}`]] : []), ['Aim and tilt', `${aim(r.pan)}, ${tilt}${v.tilt === 'auto' ? ' (best tilt)' : ''}`],
+        ...(r.display ? [['Display', `${ft(r.display.bottom)} to ${ft(r.display.top)} above floor${r.link === 'below' ? ', set by the camera' : ''}`]] : []), ['Aim and tilt', `${aimWords(r.pan)}, ${tiltWords(r.tilt)}${v.tilt === 'auto' ? ' (best tilt)' : ''}`],
         ['Detail at the back', r.density == null ? '-' : `${Math.round(r.density * 0.3048)} pixels per foot, a face about ${Math.round(r.facePixels)} pixels wide`],
-        ...r.vips.map(z => [zoneName(z.zone), `${pct(z.seen)} in view${z.density == null ? '' : `, ${Math.round(z.density * 0.3048)} pixels per foot at its far side${z.zoom > 1.05 ? `. ${z.zoom.toFixed(1)}x zoom reaches 38` : ''}`}`]),
+        ...r.vips.map(z => [zoneName(z.zone), `${pct(z.seen)} in view${z.density == null ? '' : `, ${Math.round(z.density * 0.3048)} pixels per foot at its far side`}`]),
       ],
       notes: [
         `Shows each person from ${ft(v.low)} to ${ft(v.headTop)}. ${c.area.drawn ? '' : 'The whole room counts as seating until you draw an attendee area. '}Red dots on the plan are out of view.`,
@@ -85,7 +99,7 @@ const TEXT = {
   speakers(r, v) {
     return {
       headline: many(r.count, 'speaker'),
-      rows: [r.placed ? HAND : ['Spacing', r.count > 1 ? `Up to ${ft(r.maxSpacing)}` : 'One speaker'], ['Coverage circle', `${ft(r.diameter)} across at ear height`], ['Area covered', pct(r.covered)], ['Speaker height', ft(v.speakerHeight)],
+      rows: [r.placed ? HAND : ['Spacing', `${r.count > 1 ? `Up to ${ft(r.maxSpacing)}` : 'One speaker'}${r.tiled ? ', centered in tiles' : ''}`], ['Coverage circle', `${ft(r.diameter)} across at ear height`], ['Area covered', pct(r.covered)], ['Speaker height', ft(v.speakerHeight)],
         ...r.vips.map(z => [zoneName(z.zone), `${pct(z.covered)} covered${z.nearest == null ? '' : `, nearest speaker ${ft(z.nearest)} from the middle`}`])],
       notes: [`${v.coverageAngle} degree coverage, ears at ${ft(v.earHeight)}.`, ...(r.placed ? [] : [`${{ edge: 'Edge to edge', minimum: 'Minimum overlap', full: 'Full overlap' }[v.density]}, ${v.pattern === 'hex' ? 'hexagonal' : 'square'} layout.`]), 'Move positions to suit tiles, lights and ducts.', INTENT],
     };
@@ -93,7 +107,7 @@ const TEXT = {
   arrays(r, v) {
     return {
       headline: r.count == null ? 'No ceiling layout works' : many(r.count, 'ceiling array'),
-      rows: [...(r.placed ? [HAND] : []), ['Farthest talker', r.farthest == null ? '-' : `${ft(r.farthest)}, mouth to microphone`], ['Limit used', ft(v.maxTalkerDistance)], ['Microphone height', ft(v.micHeight)],
+      rows: [...(r.placed ? [HAND] : r.tiled ? [['Layout', 'Centered in tiles']] : []), ['Farthest talker', r.farthest == null ? '-' : `${ft(r.farthest)}, mouth to microphone`], ['Limit used', ft(v.maxTalkerDistance)], ['Microphone height', ft(v.micHeight)],
         ...[...r.vips, ...r.presenters].map(z => [zoneName(z.zone), z.farthest == null ? '-' : `Farthest talker ${ft(z.farthest)}${z.zone.type === 'vip' ? `, ${ft(v.vipDistance)} wanted` : ''}`])],
       notes: ['Makers prefer 10 to 13 ft and allow about 16 ft in a well-treated room. Use 10 ft or less in a hard, echoing room.', `Mouth height ${ft(v.mouthHeight)}. No published standard sets a microphone count.`, INTENT],
     };

@@ -26,6 +26,25 @@ export function project({ side, out, up }, { hfov, pan = 0, tilt = 0, aspect = 1
   return { x: (side * Math.cos(p) - out * Math.sin(p)) / z / h, y: (up * Math.cos(t) - flat * Math.sin(t)) / z / h * aspect, z };
 }
 
+/** The same sums as project(), kept flat because a drag repeats them for every seat at every tilt. */
+function bestTilt(seats, { ua, ub, hfov, pan }) {
+  const p = rad(pan), h = Math.tan(rad(hfov / 2)), v = h / (16 / 9), most = 1 + 1e-6;
+  const flat = seats.map((s) => s.out * Math.cos(p) + s.side * Math.sin(p)), across = seats.map((s) => Math.abs(s.side * Math.cos(p) - s.out * Math.sin(p)));
+  let best = null;
+  for (let t = 15; t >= -60; t--) {
+    const c = Math.cos(rad(t)), n = Math.sin(rad(t));
+    let seen = 0, worst = 0;
+    for (let i = 0; i < flat.length; i++) {
+      const za = flat[i] * c + ua * n, zb = flat[i] * c + ub * n, near = Math.min(za, zb);
+      const tall = near < 0.01 ? Infinity : Math.max(Math.abs(ua * c - flat[i] * n) / za, Math.abs(ub * c - flat[i] * n) / zb) / v;
+      if (tall <= most && across[i] / near / h <= most) seen++;
+      worst = Math.max(worst, Math.min(tall, 1e6));
+    }
+    if (!best || seen > best.seen || (seen === best.seen && worst < best.worst - 1e-9)) best = { t, seen, worst };
+  }
+  return best.t;
+}
+
 /**
  * seats: [{ side, out }]. A seat is in view when the whole span from `low` to `headTop` is in the picture.
  * tilt 'auto' picks the whole degree that shows the most seats, then the one that centers them best.
@@ -43,9 +62,7 @@ export function viewArea({ seats, height, headTop, low, hfov, pan = 0, tilt = 'a
     const ok = (v) => v <= 1 + 1e-6;
     return { tilt: t, each, seen: each.filter((e) => ok(e.wide) && ok(e.tall)).length, across: each.filter((e) => ok(e.wide)).length, upDown: each.filter((e) => ok(e.tall)).length, worst: Math.max(...each.map((e) => Math.min(e.tall, 1e6))) };
   };
-  let best;
-  if (tilt === 'auto') for (let t = 15; t >= -60; t--) { const r = at(t); if (!best || r.seen > best.seen || (r.seen === best.seen && r.worst < best.worst - 1e-9)) best = r; }
-  else best = at(tilt);
+  const best = at(tilt === 'auto' ? bestTilt(seats, { ua: headTop - height, ub: low - height, hfov, pan }) : tilt);
   const { each } = best, n = seats.length, widest = Math.max(...each.map((e) => e.wide)), far = Math.max(...each.map((e) => e.z));
   const density = far > 0.01 ? pixels / (2 * far * Math.tan(rad(hfov / 2))) : null;
   return {

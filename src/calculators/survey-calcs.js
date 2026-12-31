@@ -1,11 +1,12 @@
 // Runs the calculators on a survey: fills in what the room knows, then what someone entered.
 // No interface code. room is the result of resolveRoom.
-import { CALC_INPUTS } from '../model/calc-inputs.js';
+import { CALC_INPUTS, EXTRA_CAMERAS } from '../model/calc-inputs.js';
 import { formatFtIn } from '../model/units.js';
 import { insideWalls, sub, len } from '../model/geometry.js';
 import { inZone, loopEdges } from '../model/zones.js';
+import { tileSpot, apart } from '../model/ceiling.js';
 import { sizeDisplay, checkSeats, heightPerDistance, METHODS } from './display.js';
-import { viewArea, RECOGNIZE } from './camera.js';
+import { viewArea } from './camera.js';
 import { tableMics } from './microphones.js';
 import { projectorLight, ledPitch } from './screens.js';
 import { sampleArea, speakersInArea, arraysInArea, speakersAt, arraysAt } from './area.js';
@@ -15,6 +16,13 @@ import { sampleArea, speakersInArea, arraysInArea, speakersAt, arraysAt } from '
  * from[key]: 'entered' | 'survey' | 'default'. why[key]: where a survey value came from, in words.
  */
 export function runCalc(survey, room, kind) {
+  // Several results lean on the same display or camera. Surveys and rooms are never changed in place, so each is worked out once.
+  let had = done.get(room);
+  if (had?.survey !== survey) done.set(room, had = { survey, calcs: {} });
+  return had.calcs[kind] ??= calculate(survey, room, kind);
+}
+const done = new WeakMap();
+function calculate(survey, room, kind) {
   const own = survey.calcs?.[kind] ?? {}, values = {}, from = {}, why = {}, out = { kind, values, from, why, area: null };
   for (const i of CALC_INPUTS[kind]) {
     values[i.key] = own[i.key] ?? i.default ?? null;
@@ -23,7 +31,7 @@ export function runCalc(survey, room, kind) {
   const fill = (key, value, text) => { if (values[key] == null && value != null) values[key] = value; if (from[key] === 'survey') why[key] = text; };
   try {
     if (!room.walls.length) throw new RangeError('Add walls to the room first');
-    if (kind !== 'table') out.area = areaOf(room, values.whole, kind === 'arrays' ? 'talk' : 'listen');
+    if (kind !== 'table') out.area = areaOf(room, values.whole, kind === 'arrays' || kind === 'prescam' ? 'talk' : 'listen');
     out.result = RUN[kind](survey, room, values, fill, out);
   } catch (e) {
     if (!(e instanceof RangeError)) throw e;
@@ -99,7 +107,61 @@ function sharedWall(survey, room, wall, along, width) {
   return { link, gap, lens, bottom: Math.max(typed ?? 0, lens + gap), why: 'just above the camera' };
 }
 
+/** For an automatic layout: puts a ceiling item in the middle of a tile, outside exclusion areas and clear of what is in the ceiling already. */
+function onTiles(room, others) {
+  if (!room.ceiling) return null;
+  const out = room.zones.filter(z => z.type === 'exclude');
+  return (p, used) => tileSpot(room, p, q => !out.some(z => inZone(q, z)) && apart(room, q, others) && apart(room, q, used));
+}
+/** Speakers and ceiling microphones make room for each other only when both are on the plan. */
+const together = survey => { const on = survey.calcs?.shown ?? []; return !on.length || (on.includes('speakers') && on.includes('arrays')); };
+
+const BACK_LENS = 7 * 0.3048; // clear of heads on the wall behind them. An assumption
+/** A camera of its own for the VIP or presenter areas. It starts beside the room camera, or facing the presenter. */
+function aimedCamera(kind) {
+  return (survey, room, v, fill, out) => {
+    const vip = kind === 'vipcam', targets = vip ? out.area.vips : out.area.presenters;
+    out.area = null; // its own areas, not the seating
+    if (!targets.length) throw new RangeError(`Draw a ${vip ? 'VIP' : 'presenter'} area for this camera to aim at`);
+    const pts = targets.flatMap(z => z.points), rim = targets.flatMap(z => z.zone.outline), mid = middle(pts), given = room.walls.find(w => w.id === v.wallId);
+    const main = runCalc(survey, room, 'camera'), m = main.result;
+    let wall = given ?? m?.wall, at = wall && wall.length / 2, why = 'middle of the wall';
+    if (vip && m && wall === m.wall) { const t = main.values.along; at = t + 0.61 <= wall.length ? t + 0.61 : Math.max(0, t - 0.61); why = '2 ft from the room camera'; }
+    if (!vip && !given) {
+      const front = runCalc(survey, room, 'display').result?.wall ?? m?.wall ?? room.walls[0], d = front.out.map(x => -x), ahead = [];
+      for (const w of room.walls) if (w !== front) { // the wall straight across from the presenter
+        const den = d[0] * w.u[1] - d[1] * w.u[0], q = sub(w.a, mid);
+        if (Math.abs(den) < 0.2) continue;
+        const t = (q[0] * w.u[1] - q[1] * w.u[0]) / den, x = (q[0] * d[1] - q[1] * d[0]) / den;
+        if (t > 0.3 && x >= 0 && x <= w.length) ahead.push({ w, t, x });
+      }
+      const hit = ahead.sort((p, q) => p.t - q.t)[0];
+      wall = hit?.w ?? [...room.walls].sort((p, q) => gapTo(mid, [q.a, q.b]) - gapTo(mid, [p.a, p.b]))[0]; at = hit?.x ?? wall.length / 2; why = hit ? 'facing the presenter area' : 'a wall away from the presenter';
+    }
+    wall ??= room.walls[0]; at ??= wall.length / 2;
+    fill('wallId', wall.id, why); fill('along', at, why);
+    const level = vip && m && wall === m.wall;
+    fill('height', level ? main.values.height : Math.min(BACK_LENS, room.ceilingHeight - 0.05), level ? 'level with the room camera' : 'a starting height');
+    const c = [wall.a[0] + wall.u[0] * v.along, wall.a[1] + wall.u[1] * v.along], local = p => { const q = sub(p, c); return { p, side: q[0] * wall.u[0] + q[1] * wall.u[1], out: -(q[0] * wall.out[0] + q[1] * wall.out[1]) }; };
+    const turn = q => Math.atan2(q.side, q.out) * 180 / Math.PI, turns = rim.map(p => turn(local(p))), wide = Math.max(...turns) - Math.min(...turns) > 170; // the area reaches beside or behind the lens
+    const pan = v.pan !== 'auto' ? v.pan : wide ? turn(local(mid)) : (Math.max(...turns) + Math.min(...turns)) / 2;
+    const see = (seats, hfov) => viewArea({ seats, height: v.height, headTop: v.headTop, low: v.low, hfov, pan, tilt: v.tilt, pixels: v.pixels });
+    let hfov = v.hfov;
+    if (hfov === 'auto') { // the narrowest view that holds the area, and a tenth more
+      const edge = rim.map(local);
+      let lo = 3, hi = 140;
+      while (hi - lo > 1) { const h = Math.round((lo + hi) / 2); if (see(edge, h).seen >= 0.999) hi = h; else lo = h; }
+      hfov = Math.min(140, Math.ceil(hi * 1.1));
+    }
+    const r = see(pts.map(local), hfov), warnings = [];
+    if (r.seen < 0.995) warnings.push('Part of the area is out of view.');
+    if (v.height > room.ceilingHeight) warnings.push('The camera is above the ceiling.');
+    return { ...r, hfov, pan, warnings, wall, center: c, zones: targets.map(z => z.zone), room: m?.hfov ?? null };
+  };
+}
+
 const RUN = {
+  vipcam: aimedCamera('vipcam'), prescam: aimedCamera('prescam'),
   display(survey, room, v, fill, out) {
     const spot = displaySpot(survey, room, room.walls.some(w => w.id === v.wallId) ? v.wallId : null);
     fill('wallId', spot.wall.id, spot.why); fill('along', spot.along, spot.why);
@@ -165,23 +227,24 @@ const RUN = {
     if (link === 'below' && d.top > room.ceilingHeight) warnings.push('At this lens height the display above it runs past the ceiling.');
     const vips = out.area.vips.map(z => {
       const own = z.points.map(local), one = viewArea({ seats: own, height: v.height, headTop: v.headTop, low: v.low, hfov: v.hfov, pan, tilt: r.tilt, pixels: v.pixels });
-      return { zone: z.zone, seen: one.seen, density: one.density, zoom: one.density ? RECOGNIZE / one.density : null };
+      return { zone: z.zone, seen: one.seen, density: one.density };
     });
-    return { ...r, pan, vips, warnings, link, display: link && { bottom: d.imageBottom, top: d.top }, wall: w, center: c, drawn: out.area.drawn };
+    return { ...r, hfov: v.hfov, pan, vips, warnings, link, display: link && { bottom: d.imageBottom, top: d.top }, wall: w, center: c, drawn: out.area.drawn };
   },
   speakers(survey, room, v, fill, out) {
     fill('speakerHeight', room.ceilingHeight, 'the ceiling height');
     if (v.speakerHeight <= v.earHeight) throw new RangeError('The speakers must be above the listeners');
-    const r = room.placed.speakers ? { ...speakersAt(out.area, room.placed.speakers, v), placed: true } : speakersInArea(out.area, { ...v, focus: out.area.vips.map(z => middle(z.points)) });
-    return { ...r, vips: out.area.vips.map(z => ({ zone: z.zone, covered: shareWithin(z.points, r.positions, r.diameter / 2), nearest: farthestFrom([middle(z.points)], r.positions) })) };
+    const mics = room.ceiling && !room.placed.speakers && together(survey) ? runCalc(survey, room, 'arrays').result?.positions ?? [] : [];
+    const r = room.placed.speakers ? { ...speakersAt(out.area, room.placed.speakers, v), placed: true } : speakersInArea(out.area, { ...v, align: onTiles(room, mics), focus: out.area.vips.map(z => middle(z.points)) });
+    return { ...r, tiled: !r.placed && !!room.ceiling, vips: out.area.vips.map(z => ({ zone: z.zone, covered: shareWithin(z.points, r.positions, r.diameter / 2), nearest: farthestFrom([middle(z.points)], r.positions) })) };
   },
   arrays(survey, room, v, fill, out) {
     fill('micHeight', room.ceilingHeight, 'the ceiling height');
-    const r = room.placed.arrays ? { ...arraysAt(out.area, room.placed.arrays, v), placed: true } : arraysInArea(out.area, v);
+    const r = room.placed.arrays ? { ...arraysAt(out.area, room.placed.arrays, v), placed: true } : arraysInArea(out.area, { ...v, align: onTiles(room, together(survey) ? room.placed.speakers ?? [] : []) });
     const each = list => list.map(z => { const flat = farthestFrom(z.points, r.positions); return { zone: z.zone, farthest: flat == null ? null : Math.hypot(flat, r.drop) }; });
     const vips = each(out.area.vips), warnings = [...r.warnings];
     if (vips.some(z => !(z.farthest <= v.vipDistance + 0.005))) warnings.push(`A VIP seat is more than ${formatFtIn(v.vipDistance)} from a ceiling microphone. Move one closer or add one.`);
-    return { ...r, warnings, vips, presenters: each(out.area.presenters) };
+    return { ...r, tiled: !r.placed && !!room.ceiling, warnings, vips, presenters: each(out.area.presenters) };
   },
   table(survey, room, v) {
     const placed = room.placed.table, warnings = new Set();
@@ -211,5 +274,7 @@ const RUN = {
   },
 };
 
-/** Every calculator on one plan: { display, speakers, arrays, table, camera }. */
-export const runAll = (survey, room, kinds = Object.keys(CALC_INPUTS)) => Object.fromEntries(kinds.map(kind => [kind, runCalc(survey, room, kind)]));
+/** The calculators in use: all but the cameras nobody added. */
+export const kindsOf = survey => Object.keys(CALC_INPUTS).filter(k => !EXTRA_CAMERAS.includes(k) || survey.calcs?.extra?.includes(k));
+/** Those on one plan: { display, speakers, arrays, table, camera, ... }. */
+export const runAll = (survey, room, kinds = kindsOf(survey)) => Object.fromEntries(kinds.map(kind => [kind, runCalc(survey, room, kind)]));

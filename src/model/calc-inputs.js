@@ -14,6 +14,22 @@ export const LAYERS = ['area', 'display', 'speakers', 'arrays', 'table', 'camera
 export const METHOD_LAYERS = ['ratio4', 'ratio6', 'ratio8', 'bdm', 'adm', 'desktop', 'legrand'];
 export const REPORT_KEYS = ['plan', 'display', 'speakers', 'arrays', 'table', 'camera'];
 
+// Cameras someone can add besides the room camera, each aimed at its own kind of area.
+export const EXTRA_CAMERAS = ['vipcam', 'prescam'];
+const PIXELS = { key: 'pixels', type: 'choice', label: 'Picture sent to the far end', default: 1920, options: [[1280, '720p'], [1920, '1080p'], [3840, '4K']] };
+const TILT = { key: 'tilt', type: 'choice', label: 'Tilt', default: 'auto', advanced: true, options: [['auto', 'Best tilt, worked out for me'], ...Array.from({ length: 23 }, (_, i) => 10 - i * 2.5).map(t => [t, t ? `${Math.abs(t)} degrees ${t > 0 ? 'up' : 'down'}` : 'Level'])] };
+const pan = start => ({ key: 'pan', type: 'choice', label: 'Aim', default: start, advanced: true, options: [['auto', 'At the middle of the area'], [0, 'Straight out from the wall'], ...[10, 20, 30, 40, 50, 60].flatMap(p => [[-p, `${p} degrees toward the left corner`], [p, `${p} degrees toward the right corner`]])] });
+const extraCamera = (headTop, low) => [
+  { key: 'hfov', type: 'choice', label: 'Horizontal field of view', default: 'auto', options: [['auto', 'Fit the area, worked out for me'], ...Array.from({ length: 28 }, (_, i) => [5 + i * 5, `${5 + i * 5} degrees`])] },
+  PIXELS,
+  { key: 'wallId', type: 'wall', label: 'Camera wall', auto: true },
+  { key: 'along', type: 'length', label: 'Left corner of that wall to the camera', auto: true },
+  { key: 'height', type: 'length', label: 'Lens height above floor', auto: true },
+  TILT, pan('auto'),
+  { key: 'headTop', type: 'length', label: 'Highest point to show, top of head', default: headTop * FT, advanced: true },
+  { key: 'low', type: 'length', label: 'Lowest point to show', default: low * FT, advanced: true },
+];
+
 export const CALC_INPUTS = {
   display: [
     { key: 'tech', type: 'choice', label: 'Display type', default: 'panel', options: [['panel', 'Flat panel'], ['projector', 'Projector and screen'], ['dvled', 'Direct view LED (dvLED)']] },
@@ -66,18 +82,19 @@ export const CALC_INPUTS = {
   ],
   camera: [
     { key: 'hfov', type: 'choice', label: 'Horizontal field of view', default: 80, options: Array.from({ length: 23 }, (_, i) => [30 + i * 5, `${30 + i * 5} degrees`]) },
-    { key: 'pixels', type: 'choice', label: 'Picture sent to the far end', default: 1920, options: [[1280, '720p'], [1920, '1080p'], [3840, '4K']] },
+    PIXELS,
     area,
     { key: 'wallId', type: 'wall', label: 'Camera wall', auto: true },
     { key: 'along', type: 'length', label: 'Left corner of that wall to the camera', auto: true },
     { key: 'mount', type: 'choice', label: 'Camera position', default: 'above', options: [['above', 'Above the display'], ['below', 'Below the display']] },
     { key: 'height', type: 'length', label: 'Lens height above floor', auto: true },
     { key: 'gap', type: 'length', label: 'Middle of the lens to the edge of the image', default: 4 * 0.0254 },
-    { key: 'tilt', type: 'choice', label: 'Tilt', default: 'auto', advanced: true, options: [['auto', 'Best tilt, worked out for me'], ...Array.from({ length: 23 }, (_, i) => 10 - i * 2.5).map(t => [t, t ? `${Math.abs(t)} degrees ${t > 0 ? 'up' : 'down'}` : 'Level'])] },
-    { key: 'pan', type: 'choice', label: 'Aim', default: 0, advanced: true, options: [['auto', 'At the middle of the area'], [0, 'Straight out from the wall'], ...[10, 20, 30, 40, 50, 60].flatMap(p => [[-p, `${p} degrees toward the left corner`], [p, `${p} degrees toward the right corner`]])] },
+    TILT, pan(0),
     { key: 'headTop', type: 'length', label: 'Highest point to show, top of head', default: 4.75 * FT, advanced: true },
     { key: 'low', type: 'length', label: 'Lowest point to show, table top', default: 2.5 * FT, advanced: true },
   ],
+  vipcam: extraCamera(4.75, 2.5), // seated
+  prescam: extraCamera(6.25, 3), // standing, waist up
 };
 
 /** Says what is wrong with a file's calculator settings, or null. */
@@ -91,6 +108,8 @@ export function calcProblem(c, walls) {
     delete c.area;
   }
   delete c.layers; // every plan starts empty since av-survey-14
+  if (c.shown?.includes?.('tiles')) c.ceiling ??= { tile: '2x2' }; // shown before a grid had to be added
+  if (c.extra != null && !(Array.isArray(c.extra) && c.extra.every(k => EXTRA_CAMERAS.includes(k)))) return 'cameras';
   const wrong = (c.zones != null && zoneProblem(c.zones)) || ceilingProblem(c.ceiling);
   if (wrong) return wrong;
   if (c.report != null && !(Array.isArray(c.report) && c.report.every(k => REPORT_KEYS.includes(k)))) return 'calculator list';

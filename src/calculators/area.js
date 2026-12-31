@@ -39,6 +39,13 @@ function place(area, nx, nz, hex) {
     return [own[i][nearest(c, own[i])[0]]];
   });
 }
+/** Moves places to where the ceiling allows them, clear of each other. Two that land together become one. */
+function land(list, align, have = []) {
+  if (!align) return list;
+  const out = [], all = () => [...have, ...out], twin = (p) => all().some((q) => dist2(p, q) < 0.01);
+  for (const p of list) if (!twin(align(p, []))) { const at = align(p, all()); if (!twin(at)) out.push(at); }
+  return out;
+}
 /** Takes out places the rest can do without, so a slanted or round edge does not add extras. */
 function prune(list, ok, keep = []) {
   for (let i = list.length - 1; i >= 0 && list.length > 1; i--) {
@@ -51,7 +58,7 @@ function prune(list, ok, keep = []) {
 const covered = (points, list, r) => points.filter((p) => nearest(p, list)[1] <= (r + 1e-6) ** 2).length / points.length;
 const n = (len, max) => Math.max(1, Math.ceil(len / max - 1e-6));
 
-export function speakersInArea(area, { speakerHeight, earHeight = SPK.earHeight, coverageAngle = SPK.coverageAngle, pattern = SPK.pattern, density = SPK.density, focus = [] }) {
+export function speakersInArea(area, { speakerHeight, earHeight = SPK.earHeight, coverageAngle = SPK.coverageAngle, pattern = SPK.pattern, density = SPK.density, focus = [], align = null }) {
   const diameter = coverageDiameter({ speakerHeight, earHeight, coverageAngle }), s = maxSpacing(diameter, pattern, density), r = diameter / 2;
   const { minX, maxX, minZ, maxZ } = area.bounds, hex = pattern === 'hex';
   const nx0 = n(maxX - minX, s), nz0 = n(maxZ - minZ, hex ? s * Math.sqrt(3) / 2 : s);
@@ -61,12 +68,12 @@ export function speakersInArea(area, { speakerHeight, earHeight = SPK.earHeight,
   tries.sort((p, q) => p[0] * p[1] - q[0] * q[1]);
   let best = null;
   for (const [nx, nz] of tries) {
-    const positions = place(area, nx, nz, hex), share = covered(area.points, positions, r);
+    const positions = land(place(area, nx, nz, hex), align), share = covered(area.points, positions, r);
     if (!best || share > best.covered + 1e-9) best = { positions, covered: share, spacingX: (maxX - minX) / nx, spacingZ: (maxZ - minZ) / nz, columns: nx, rows: nz };
     if (density === 'edge' || share >= 0.99) break;
   }
   // Someone important sits near the middle of a speaker's coverage, where it is most even.
-  const kept = focus.filter((p) => area.inside(p) && nearest(p, best.positions)[1] > (r / 2) ** 2);
+  const kept = land(focus.filter((p) => area.inside(p) && nearest(p, best.positions)[1] > (r / 2) ** 2), align, best.positions);
   best.positions = [...best.positions, ...kept];
   if (density === 'minimum' && best.covered >= 0.99 && best.positions.length < 150) {
     best.positions = prune(best.positions, (list) => covered(area.points, list, r) >= best.covered - 0.001, kept);
@@ -96,7 +103,7 @@ export function arraysAt(area, positions, { micHeight, mouthHeight = MIC.mouthHe
 }
 
 /** Fewest ceiling arrays that keep every talker in the area within maxTalkerDistance, mouth to microphone. */
-export function arraysInArea(area, { micHeight, mouthHeight = MIC.mouthHeight, maxTalkerDistance = MIC.maxTalkerDistance }) {
+export function arraysInArea(area, { micHeight, mouthHeight = MIC.mouthHeight, maxTalkerDistance = MIC.maxTalkerDistance, align = null }) {
   requirePositive({ micHeight, mouthHeight, maxTalkerDistance });
   if (micHeight <= mouthHeight) throw new RangeError('The microphone must be above the talkers');
   const drop = micHeight - mouthHeight, warnings = [];
@@ -110,7 +117,7 @@ export function arraysInArea(area, { micHeight, mouthHeight = MIC.mouthHeight, m
   tries.sort((p, q) => p[0] * p[1] - q[0] * q[1] || p[2] - q[2]);
   const reachOf = (list) => { let m = 0; for (const p of area.points) { m = Math.max(m, nearest(p, list)[1]); if (m > r * r + 1e-6) return Infinity; } return Math.sqrt(m); };
   for (const [a, b] of tries) {
-    const positions = place(area, a, b, false), reach = reachOf(positions);
+    const positions = land(place(area, a, b, false), align), reach = reachOf(positions);
     if (reach === Infinity) continue;
     return { count: positions.length, positions, farthest: Math.hypot(reach, drop), reach: r, drop, warnings };
   }

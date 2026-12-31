@@ -40,8 +40,9 @@ Static web app: no build step, no server code. Serve this folder over https and 
 - Snapping (`src/model/snap.js`): items line up with other equipment, table centers and the middle of the room, then keep even spacing, then sit in 6 inch steps from the nearest wall. Walls more than about 2 degrees off the longest wall's directions are ignored.
 - Calculators and item placement share one plan (`src/ui/workspace.js`, with the list in `plan-panel.js`). Everything starts hidden. Finished changes save at once and Undo covers them, but not what is shown or hidden.
 - Areas: attendee and VIP areas are listeners, talkers and viewers. Presenter areas count for ceiling microphones only. Exclusions come out of everything. Without an attendee area the whole room is seating.
-- VIP: the automatic layout keeps a speaker within half a coverage radius of the middle, a warning shows when a VIP talker is over 10 ft from a ceiling microphone (the low end of what makers prefer), and the camera lists the zoom that gives 38 pixels per foot. These are choices, not standards.
-- Ceiling grid: assumed centered with the widest edge tiles until edge tiles are entered or the grid is moved. With tiles showing and Snap on, ceiling items land mid-tile. Roadmap: read the grid and ceiling items from a scan of our own.
+- VIP: the automatic layout keeps a speaker within half a coverage radius of the middle, a warning shows when a VIP talker is over 10 ft from a ceiling microphone (the low end of what makers prefer). These are choices, not standards.
+- VIP and presenter cameras are added from the Cameras card and aim at their own areas. Until a field of view is entered, it is the narrowest that holds the area, plus a tenth. Starting places are choices: the VIP camera 2 ft beside the room camera, the presenter camera on the wall facing the presenter, 7 ft up. No shot size is checked yet.
+- Ceiling grid: assumed centered with the widest edge tiles until edge tiles are entered or the grid is moved. Once a grid is added, ceiling speakers and microphones, automatic ones included, sit in the middle of a whole tile, or of either half of a 2 x 4 (drawn split). No two share a tile. Snap off allows any place. Roadmap: read the grid and ceiling items from a scan of our own.
 - Items placed by hand on the plan replace the automatic layout for that kind, and are stored against the walls like the listening area.
 - Ceiling arrays: talkers within 13 ft, mouth to microphone. Shure and Sennheiser allow 16 ft; Sennheiser, Cisco, Biamp and Q-SYS prefer 10 to 13 ft.
 - Table microphones: 1.5 m radius to a talker 1 ft back from the edge (Cisco), and at most 8 ft between microphones (Biamp).
@@ -55,7 +56,7 @@ Static web app: no build step, no server code. Serve this folder over https and 
 
 ## Known limits
 - Calculators: the camera view ignores lens distortion and people blocking each other. Flat panels are 16:9, LED brightness and cabinet sizes are not calculated, and view over the heads in front is not checked. The 2016 DISCAS examples were checked, not the 2026 edition. The desktop rule comes from a projector maker. Tables under about 22 inches high get no microphones.
-- Speaker and microphone layouts are geometry, not acoustic prediction, and do not avoid lights, ducts or tiles.
+- Speaker and microphone layouts are geometry, not acoustic prediction, and do not avoid lights or ducts.
 - Site items show in the report only, not on the plan or elevation drawings.
 - Photos are kept in browser storage on the device, which Safari can clear. The saved survey file is the lasting copy.
 - A picture taken from inside the app may not also be in the phone's photo library.

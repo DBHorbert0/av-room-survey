@@ -1,11 +1,12 @@
 // The plan workspace: one drawing where areas and equipment are shown, added, selected and moved. Screen code.
 // The list beside it is plan-panel.js. Every finished change goes to the survey at once, so the app's Undo covers it.
-import { setCalc, setPlaced, setShown, addZone, setZone, removeZones, setCeiling } from '../model/calcs.js';
-import { METHOD_LAYERS } from '../model/calc-inputs.js';
-import { ZONE_TYPES, SHAPES, shapeFrom, zoneOutline, zoneDims, zoneSize, inZone, rectBetween } from '../model/zones.js';
-import { ceilingGrid, tileSpot } from '../model/ceiling.js';
+import { setCalc, setPlaced, setShown, addZone, setZone, removeZones, setCeiling, setExtra, CEILING_ITEMS } from '../model/calcs.js';
+import { METHOD_LAYERS, EXTRA_CAMERAS } from '../model/calc-inputs.js';
+import { ZONE_TYPES, shapeFrom, zoneOutline, zoneDims, zoneSize, inZone, rectBetween } from '../model/zones.js';
+import { ceilingGrid, tileSpot, landAll, tileStep, apart } from '../model/ceiling.js';
+import { alignPoints, spacePoints, boxTakes } from '../model/arrange.js';
 import { snapPoint, snapAlong, snapCorner, distances, planFrame } from '../model/snap.js';
-import { runAll, nearestWall } from '../calculators/survey-calcs.js';
+import { runAll, kindsOf, nearestWall } from '../calculators/survey-calcs.js';
 import { resolveRoom } from '../model/resolve.js';
 import { formatFtIn, formatArea } from '../model/units.js';
 import { drawPlan, COLORS } from '../drawing/coverage.js';
@@ -14,16 +15,18 @@ import { toSvg } from '../drawing/render.js';
 import { planPanel } from './plan-panel.js';
 
 export const ITEM = { speakers: 'speaker', arrays: 'ceiling mic', table: 'table mic' };
+export const CAMERAS = { camera: 'camera', vipcam: 'VIP camera', prescam: 'presenter camera' };
+const BADGE = { camera: 'C', vipcam: 'V', prescam: 'P' };
 const FOOT = 48; // room under the plan for the buttons on it
 const GUIDE = '#c2185b', INCH = 0.0254, PICK = '#16181a';
-const TOOLS = [['select', 'Select'], ['area', '+ Area'], ...Object.entries(ITEM).map(([k, t]) => [k, `+ ${t[0].toUpperCase()}${t.slice(1)}`])];
 export const describe = z => { const d = zoneDims(z); return d ? (d.length === 1 ? `${formatFtIn(d[0])} across` : d.map(x => formatFtIn(x)).join(' x ')) : formatArea(zoneSize(z)); };
 
 /** ui: the shared screen helpers from app.js. */
 export function workspace(ui) {
-  const { $, esc, change, quiet, survey } = ui;
+  const { $, change, quiet, say, survey } = ui;
+  // tool: select, area, tiles or one of ITEM. cam: the camera its card is about. touch: the last press was a finger or Pencil.
   // sel: what is selected, as { kind, i }; for an area kind is 'zone' and i its id. view: the zoom, null to fit the room.
-  const st = { tool: 'select', shape: 'rect', type: 'attendee', snap: true, multi: false, sel: [], open: null, view: null };
+  const st = { tool: 'select', shape: 'rect', type: 'attendee', snap: true, cam: 'camera', touch: matchMedia('(pointer: coarse)').matches, sel: [], open: null, view: null };
   let done = null, live = null, drag = null, pinch = null, guides = [], sketch = null, svg = null, size = null, map = null, space = false;
   const fingers = new Map();
 
@@ -37,15 +40,16 @@ export function workspace(ui) {
   const on = key => shown().includes(key);
   const show = (next, ...keys) => { const have = shown(next), more = keys.filter(k => !have.includes(k)); return more.length ? setShown(next, [...have, ...more]) : next; };
   const spots = kind => (kind === 'table' ? now().all.table?.result?.spots : now().all[kind]?.result?.positions) ?? [];
-  const onWall = kind => kind === 'display' || kind === 'camera';
+  const layerOf = kind => (CAMERAS[kind] ? 'camera' : kind);
+  const onWall = kind => kind === 'display' || !!CAMERAS[kind];
   const same = (x, y) => x.kind === y.kind && x.i === y.i, picked = h => st.sel.some(x => same(x, h)), pick = h => ({ kind: h.kind, i: h.i });
   const zoneOf = id => now().room.zones.find(z => z.id === id);
   /** Everything that can be moved, apart from areas. at: on the drawing. pos: on the plan. */
   const handles = () => {
     const { all } = now(), out = Object.keys(ITEM).filter(on).flatMap(kind => spots(kind).map((pos, i) => ({ kind, i, pos, at: map.P(pos) })));
-    const d = all.display?.result, c = all.camera?.result;
+    const d = all.display?.result;
     if (d && on('display')) { out.push({ kind: 'display', pos: d.center, at: map.P(d.center) }); if (d.far) out.push({ kind: 'far', pos: d.far, at: map.P(d.far) }); }
-    if (c && on('camera')) { const q = map.P(c.center); out.push({ kind: 'camera', pos: c.center, at: [q[0] - c.wall.out[0] * 20, q[1] - c.wall.out[1] * 20] }); } // clear of the display's handle
+    if (on('camera')) for (const kind of Object.keys(CAMERAS)) { const c = all[kind]?.result; if (c) { const q = map.P(c.center); out.push({ kind, pos: c.center, at: [q[0] - c.wall.out[0] * 20, q[1] - c.wall.out[1] * 20] }); } } // clear of the display's handle
     return out;
   };
   /** Corners or rim points of the one selected area, to resize it. */
@@ -56,7 +60,7 @@ export function workspace(ui) {
     return pts.map((pos, corner) => ({ kind: 'grip', zone: z, corner, pos, at: map.P(pos) }));
   };
   const zonesAt = p => (on('area') ? now().room.zones.filter(z => inZone(p, z)).sort((a, b) => zoneSize(a) - zoneSize(b)) : []);
-  const exists = x => (x.kind === 'zone' ? on('area') && !!zoneOf(x.i) : x.kind === 'far' ? on('display') && !!now().all.display?.result?.far : on(x.kind) && (onWall(x.kind) ? !!now().all[x.kind]?.result : x.i < spots(x.kind).length));
+  const exists = x => (x.kind === 'zone' ? on('area') && !!zoneOf(x.i) : x.kind === 'far' ? on('display') && !!now().all.display?.result?.far : on(layerOf(x.kind)) && (onWall(x.kind) ? !!now().all[x.kind]?.result : x.i < spots(x.kind).length));
 
   // ---- Drawing ----
   function paint() {
@@ -77,13 +81,16 @@ export function workspace(ui) {
     }
     const badge = (h, letter, fill, ink) => { s.circle(...h.at, 10, { fill, stroke: ink === '#fff' ? '#fff' : ink, w: ink === '#fff' ? 1 : 2 }); s.text(...h.at, letter, { size: 11, bold: true, color: ink }); };
     for (const h of list) {
-      if (h.kind === 'camera') badge(h, 'C', COLORS.camera, '#fff');
+      if (CAMERAS[h.kind]) badge(h, BADGE[h.kind], COLORS[h.kind], '#fff');
       if (h.kind === 'display') badge(h, 'D', COLORS.display, '#fff');
       if (h.kind === 'far') badge(h, 'F', '#fff', COLORS.display);
       if (picked(h)) s.circle(...h.at, 14, { stroke: PICK, w: 2, fill: null });
     }
     if (!drag?.moved || drag.grip) for (const g of grips()) s.rect(g.at[0] - 6, g.at[1] - 6, 12, 12, { fill: '#fff', stroke: PICK, w: 2 });
-    if (drag?.box) { const [p, q] = [drag.from, drag.last]; s.rect(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]), { stroke: PICK, w: 1, dash: [4, 3], fill: null }); }
+    if (drag?.box) { // solid and blue takes what is fully inside, dashed and green takes what it touches
+      const [p, q] = [drag.from, drag.last], cross = q[0] < p[0];
+      s.rect(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]), { stroke: cross ? '#0b7a55' : '#1a5fb4', w: 1.5, dash: cross ? [6, 4] : null, fill: cross ? '#0b7a5522' : '#1a5fb422' });
+    }
     // Only the drawing inside is replaced, so a finger that is down keeps its hold on the same element.
     const t = document.createElement('div'); t.innerHTML = toSvg(s);
     if (!svg) { $('w-canvas').prepend(t.firstElementChild); svg = $('w-canvas').firstElementChild; svg.id = 'pad'; wire(); }
@@ -93,19 +100,15 @@ export function workspace(ui) {
     const n = st.sel.length, lone = n === 1 ? st.sel[0] : null;
     if (st.tool === 'area') return { rect: 'Drag from corner to corner.', square: 'Drag from corner to corner.', center: 'Drag from the center out.', across: 'Drag from one side to the other.', free: 'Draw one loop with a finger, Pencil or mouse.' }[st.shape];
     if (st.tool === 'tiles') return 'Drag the plan to line the grid up with the real ceiling.';
-    if (ITEM[st.tool]) return `Tap the plan to add a ${ITEM[st.tool]}. Tap Select when done.`;
+    if (ITEM[st.tool]) return `Tap the plan to add a ${ITEM[st.tool]}. Each lands ${now().room.ceiling && CEILING_ITEMS.includes(st.tool) && st.snap ? 'in the middle of a tile' : 'where you tap'}.`;
     if (n > 1) return `${n} selected. Drag any one to move them together.`;
     if (lone?.kind === 'zone') return zoneOf(lone.i).shape === 'free' ? 'Drag inside the area to move it.' : 'Drag inside the area to move it, or a square to resize it.';
-    if (!shown().length) return 'Everything is hidden. Turn items on in the list, or add one here.';
-    return st.multi ? 'Tap items to add them or leave them out.' : 'Tap to select, drag to move, drag a box around several.';
+    if (!shown().length) return 'Everything is hidden. Show or add items from the list.';
+    return st.touch ? 'Tap items to select several, drag to move, or drag a box.' : 'Click to select, drag to move, or drag a box around several.';
   }
   function bar() {
-    $('w-bar').querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === st.tool));
-    $('w-multi').setAttribute('aria-pressed', st.multi); $('w-snap').setAttribute('aria-pressed', st.snap);
-    $('w-undo').disabled = $('undo').disabled;
-    $('w-opts').hidden = st.tool !== 'area';
-    $('w-opts').querySelectorAll('[data-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.type === st.type));
-    $('w-opts').querySelectorAll('[data-shape]').forEach(b => b.setAttribute('aria-pressed', b.dataset.shape === st.shape));
+    $('w-snap').setAttribute('aria-pressed', st.snap); $('w-undo').disabled = $('undo').disabled;
+    $('w-done').hidden = st.tool === 'select' && !st.sel.length; $('w-done').textContent = st.tool === 'select' ? 'Clear' : 'Done';
     $('w-note').textContent = hint(); $('w-fit').hidden = !st.view;
   }
   function measure() {
@@ -115,16 +118,10 @@ export function workspace(ui) {
     size = { w, h: Math.round(Math.max(220, Math.min(most, (w - 68) * Math.max(b.maxZ - b.minZ, 1) / Math.max(b.maxX - b.minX, 1) + 68 + FOOT))) };
   }
   function build() {
-    const chips = (attr, map) => Object.entries(map).map(([k, t]) => `<button type="button" data-${attr}="${k}"${attr === 'type' ? ` style="--c:${ZONE_TYPES[k].color}"` : ''}>${esc(t.name ?? t)}</button>`).join('');
-    $('plan').innerHTML = `<div id="w-bar" class="strip" role="toolbar" aria-label="Plan tools">${TOOLS.map(([k, t]) => `<button type="button" data-tool="${k}">${t}</button>`).join('')}<button type="button" id="w-multi">Select several</button><button type="button" id="w-snap">Snap</button></div>
-      <div id="w-opts" hidden><div class="strip" role="group" aria-label="Kind of area">${chips('type', ZONE_TYPES)}</div><div class="strip" role="group" aria-label="Shape">${chips('shape', SHAPES)}</div></div>
-      <p id="w-note"></p><div id="w-canvas"><button type="button" id="w-undo">Undo</button><div class="zoom"><button type="button" id="w-fit">Fit</button><button type="button" id="w-out" aria-label="Zoom out">−</button><button type="button" id="w-in" aria-label="Zoom in">+</button></div></div>`;
-    $('w-bar').querySelectorAll('[data-tool]').forEach(b => { b.onclick = () => setTool(b.dataset.tool); });
-    $('w-multi').onclick = () => { st.multi = !st.multi; if (st.multi) st.tool = 'select'; refresh(); };
+    $('plan').innerHTML = `<div id="w-top"><p id="w-note"></p><button type="button" id="w-done"></button></div><div id="w-canvas"><div class="under"><button type="button" id="w-undo">Undo</button><button type="button" id="w-snap">Snap</button></div><div class="zoom"><button type="button" id="w-fit">Fit</button><button type="button" id="w-out" aria-label="Zoom out">−</button><button type="button" id="w-in" aria-label="Zoom in">+</button></div></div>`;
+    $('w-done').onclick = () => setTool('select');
     $('w-snap').onclick = () => { st.snap = !st.snap; refresh(); };
     $('w-undo').onclick = () => $('undo').click();
-    $('w-opts').querySelectorAll('[data-type]').forEach(b => { b.onclick = () => { st.type = b.dataset.type; refresh(); }; });
-    $('w-opts').querySelectorAll('[data-shape]').forEach(b => { b.onclick = () => { st.shape = b.dataset.shape; refresh(); }; });
     $('w-fit').onclick = () => { st.view = null; refresh(); };
     const mid = () => [size.w / 2, (size.h - FOOT) / 2];
     $('w-in').onclick = () => zoom(1.4, mid()); $('w-out').onclick = () => zoom(1 / 1.4, mid());
@@ -135,14 +132,19 @@ export function workspace(ui) {
   /** Called by the app after every change to the survey, and when this view opens. */
   function draw() {
     if (!active()) return;
-    if (!$('w-bar')) build();
+    if (!$('w-top')) build();
     guides = [];
     const has = now().room.walls.length > 0;
     $('w-canvas').hidden = !has;
     if (has) { measure(); st.sel = st.sel.filter(exists); }
     refresh();
   }
-  const setTool = tool => { st.tool = tool; if (tool !== 'select') st.sel = []; guides = []; sketch = null; refresh(); };
+  /** Starts adding something, or goes back to selecting with nothing selected. */
+  const setTool = tool => {
+    st.tool = tool; st.sel = []; guides = []; sketch = null; refresh();
+    const box = $('w-canvas').getBoundingClientRect(); // on a short screen the plan may have scrolled away
+    if (tool !== 'select' && (box.bottom < 120 || box.top < -box.height / 3)) $('plan').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   const select = sel => { st.sel = sel; st.tool = 'select'; guides = []; refresh(); };
 
   // ---- Zoom ----
@@ -156,12 +158,15 @@ export function workspace(ui) {
   // ---- Moving ----
   const tolerance = () => Math.min(0.15, 12 / map.k);
   const tables = room => room.objects.filter(o => o.kind === 'table').map(o => o.center);
-  const still = moving => handles().filter(h => h.kind !== 'far' && h.kind !== 'camera' && !moving.some(x => same(x, h))).map(h => h.pos);
-  /** Where an item lands: a tile's middle for ceiling items while the tiles show, else lined up with what is near. */
-  const land = (p, kind, items) => {
+  const still = moving => handles().filter(h => h.kind !== 'far' && !CAMERAS[h.kind] && !moving.some(x => same(x, h))).map(h => h.pos);
+  const gridded = kind => st.snap && !!now().room.ceiling && CEILING_ITEMS.includes(kind);
+  /** Ceiling items on the plan that stay where they are. */
+  const fixed = moving => CEILING_ITEMS.filter(on).flatMap(kind => spots(kind).filter((_, i) => !moving.some(x => same(x, { kind, i }))));
+  /** Where an item lands: a tile's middle for ceiling items when there is a grid, else lined up with what is near. */
+  const land = (p, kind, items, taken) => {
     const { room } = now(), walls = room.walls;
     if (!st.snap) return { p, guides: distances(p, walls) };
-    if (on('tiles') && (kind === 'speakers' || kind === 'arrays')) { const q = tileSpot(room, room.ceiling, p); return { p: q, guides: distances(q, walls) }; }
+    if (gridded(kind)) { const q = tileSpot(room, p, c => apart(room, c, taken)); return { p: q, guides: distances(q, walls) }; }
     return snapPoint(p, { walls, items, marks: tables(room), tolerance: tolerance() });
   };
   const spotOn = (w, p) => Math.max(0, Math.min(w.length, (p[0] - w.a[0]) * w.u[0] + (p[1] - w.a[1]) * w.u[1]));
@@ -170,13 +175,25 @@ export function workspace(ui) {
     const { survey: base, room, all } = now(), cam = base.calcs?.camera;
     const moving = st.sel.filter(x => !(x.kind === 'camera' && hit?.kind !== 'camera' && st.sel.some(y => y.kind === 'display') && cam?.along == null && cam?.wallId == null)); // this camera already follows the display
     const walls = Object.fromEntries(moving.filter(x => onWall(x.kind)).map(x => { const r = all[x.kind].result; return [x.kind, { w: r.wall, t: spotOn(r.wall, r.center) }]; }));
-    return { base, room, hit, moving, walls, items: still(moving), lists: Object.fromEntries(Object.keys(ITEM).map(k => [k, spots(k)])), far: all.display?.result?.far, zones: moving.filter(x => x.kind === 'zone').map(x => zoneOf(x.i)) };
+    return { base, room, hit, moving, walls, items: still(moving), taken: fixed(moving), lists: Object.fromEntries(Object.keys(ITEM).map(k => [k, spots(k)])), far: all.display?.result?.far, zones: moving.filter(x => x.kind === 'zone').map(x => zoneOf(x.i)) };
   };
   const slide = (next, kind, w, t) => setCalc(next, kind, { wallId: w.id, along: Math.max(0, Math.min(w.length, t)) });
-  /** The survey with everything in g moved by a distance. except: a wall item already in place. */
-  function shifted(g, by, next = g.base, except = null) {
+  /** Puts selected items in new places. to: [[kind, i, point]]. Ceiling items go to the nearest free tiles when there is a grid. */
+  function put(next, g, to) {
+    const tiled = to.filter(([k]) => gridded(k)), free = to.filter(([k]) => !gridded(k));
+    const landed = landAll(g.room, tiled.map(x => x[2]), g.taken).map((p, n) => [tiled[n][0], tiled[n][1], p]);
+    for (const kind of Object.keys(ITEM)) { const mine = [...landed, ...free].filter(x => x[0] === kind); if (mine.length) next = setPlaced(next, g.room, kind, g.lists[kind].map((q, i) => mine.find(x => x[1] === i)?.[2] ?? q)); }
+    return next;
+  }
+  /** The survey with everything in g moved by a distance. except: a wall item already in place. step: from the arrow keys, a tile at a time. */
+  function shifted(g, by, next = g.base, except = null, step = null) {
     const shift = q => [q[0] + by[0], q[1] + by[1]], { moving, room } = g;
-    for (const kind of Object.keys(ITEM)) if (moving.some(x => x.kind === kind)) next = setPlaced(next, room, kind, g.lists[kind].map((q, i) => (moving.some(x => same(x, { kind, i })) ? shift(q) : q)));
+    let to = moving.filter(x => ITEM[x.kind]).map(({ kind, i }) => { const p = g.lists[kind][i]; return [kind, i, step && gridded(kind) ? tileStep(room, p, step) : shift(p)]; });
+    if (step) { // the whole group waits when one of them has no tile to go to
+      const tiled = to.filter(([k]) => gridded(k));
+      if (tiled.some(([k, i, p], n) => p === g.lists[k][i] || !apart(room, p, [...g.taken, ...tiled.filter((_, m) => m !== n).map(x => x[2])]))) to = to.filter(([k]) => !gridded(k));
+    }
+    next = put(next, g, to);
     if (moving.some(x => x.kind === 'far')) next = setPlaced(next, room, 'far', [shift(g.far)]);
     for (const z of g.zones) next = setZone(next, room, z.id, { points: z.points.map(shift) });
     for (const [kind, { w, t }] of Object.entries(g.walls)) if (kind !== except) next = slide(next, kind, w, t + by[0] * w.u[0] + by[1] * w.u[1]);
@@ -185,7 +202,7 @@ export function workspace(ui) {
   function moveTo(g, p) {
     const { hit, moving, room } = g;
     if (!onWall(hit.kind)) {
-      const r = hit.kind !== 'zone' ? land(p, hit.kind, g.items) : st.snap && hit.shape !== 'free' ? (hit.shape === 'circle' ? snapPoint(p, { walls: room.walls, items: [], marks: tables(room), tolerance: tolerance() }) : { p: snapCorner(p, { walls: room.walls, tolerance: tolerance() }), guides: [] }) : { p, guides: [] };
+      const r = hit.kind !== 'zone' ? land(p, hit.kind, g.items, g.taken) : st.snap && hit.shape !== 'free' ? (hit.shape === 'circle' ? snapPoint(p, { walls: room.walls, items: [], marks: tables(room), tolerance: tolerance() }) : { p: snapCorner(p, { walls: room.walls, tolerance: tolerance() }), guides: [] }) : { p, guides: [] };
       guides = r.guides;
       return preview(shifted(g, [r.p[0] - hit.pos[0], r.p[1] - hit.pos[1]]));
     }
@@ -205,16 +222,22 @@ export function workspace(ui) {
   }
   function tilesTo(g, p) {
     const f = planFrame(g.room.walls), d = [0, 1].map(k => f.to(p)[k] - f.to(g.start)[k]), was = ceilingGrid(g.room, g.room.ceiling).edge;
-    preview(setCeiling(g.base, { edge: was.map((e, k) => { const s = ceilingGrid(g.room, g.room.ceiling).size[k], x = (((e + d[k]) % s) + s) % s; return st.snap ? Math.round(x / INCH) * INCH : x; }) }));
+    preview(setCeiling(g.base, g.room, { edge: was.map((e, k) => { const s = ceilingGrid(g.room, g.room.ceiling).size[k], x = (((e + d[k]) % s) + s) % s; return st.snap ? Math.round(x / INCH) * INCH : x; }) }));
   }
   /** Shows a survey while a drag goes on, working out only what is visible. */
   function preview(next) {
     const room = resolveRoom(next), keys = shown(next);
-    live = { survey: next, room, all: runAll(next, room, ['display', 'speakers', 'arrays', 'table', 'camera'].filter(k => keys.includes(k) || (k === 'display' && METHOD_LAYERS.some(m => keys.includes(m))))) };
+    live = { survey: next, room, all: runAll(next, room, kindsOf(next).filter(k => keys.includes(layerOf(k)) || (k === 'display' && METHOD_LAYERS.some(m => keys.includes(m))))) };
   }
   const settle = () => { const next = live?.survey; live = null; guides = []; if (next) change(next); else refresh(); };
 
   // ---- Fingers, Pencil and mouse ----
+  /** The outline of an item on the drawing, for the selection box. */
+  function shapeOf(h) {
+    if (h.kind === 'display') { const r = now().all.display.result, u = r.wall.u, w = r.chosen.width / 2; return [-w, w].map(t => map.P([r.center[0] + u[0] * t, r.center[1] + u[1] * t])); }
+    const m = { speakers: 3.2, arrays: 4.5, table: 2.6 }[h.kind] ?? 10;
+    return [[-m, -m], [m, -m], [m, m], [-m, m]].map(d => [h.at[0] + d[0], h.at[1] + d[1]]);
+  }
   function sketchTo(q, square) {
     const { walls } = now().room, corner = (p, from) => (st.snap ? snapCorner(p, { walls, from, tolerance: tolerance() }) : p), tool = st.shape === 'rect' && square ? 'square' : st.shape;
     const round = tool === 'center' || tool === 'across', at = (p, from) => (tool === 'free' ? p : round ? (st.snap && tool === 'center' ? snapPoint(p, { walls, marks: tables(now().room), tolerance: tolerance() }).p : p) : corner(p, from));
@@ -240,12 +263,14 @@ export function workspace(ui) {
       if (drag || pinch || e.button === 2) return;
       e.preventDefault(); document.activeElement?.blur?.();
       try { svg.setPointerCapture(e.pointerId); } catch { /* still works without */ }
-      drag = { id: e.pointerId, from: q, last: q, moved: false, before: st.sel, add: st.multi || e.shiftKey || e.ctrlKey || e.metaKey, line: [] };
+      drag = { id: e.pointerId, from: q, last: q, moved: false, before: st.sel, mods: e.shiftKey || e.ctrlKey || e.metaKey, line: [] };
+      // A tap on a touch screen works like a click with Ctrl: it puts an item in the selection or takes it out.
+      drag.touch = st.touch = e.pointerType !== 'mouse'; drag.add = drag.mods || drag.touch;
       guides = [];
       if (e.button === 1 || space) { drag.pan = true; return; }
       if (st.tool !== 'select' && !ITEM[st.tool]) return; // drawing an area or moving the grid
       const near = list => list.map(h => ({ h, d: Math.hypot(h.at[0] - q[0], h.at[1] - q[1]) })).filter(x => x.d < 24).sort((x, y) => x.d - y.d)[0];
-      const grip = drag.add ? null : near(grips()), item = near(handles());
+      const grip = drag.mods ? null : near(grips()), item = near(handles());
       if (grip && (!item || grip.d <= item.d)) { drag.grip = grip.h; return; }
       drag.hit = item?.h;
       if (!drag.hit && st.tool === 'select') { // an area moves once it is selected, so a box can still be drawn across it
@@ -276,7 +301,7 @@ export function workspace(ui) {
         drag.moved = true;
         if (drag.pan) drag.c = map.c;
         else if (drag.grip) drag.grab = { ...grab(null), grip: drag.grip };
-        else if (drag.hit) drag.grab = grab(drag.hit);
+        else if (drag.hit) { if (drag.touch && !drag.mods && !drag.was) st.sel = [pick(drag.hit)]; drag.grab = grab(drag.hit); } // a finger that drags something new moves only that
         else if (st.tool === 'tiles') drag.grab = { base: now().survey, room: now().room, start: plan(drag.from) };
         else if (st.tool === 'select') drag.box = true;
       }
@@ -301,8 +326,7 @@ export function workspace(ui) {
         return change(next);
       }
       if (d.box) {
-        const lo = [0, 1].map(i => Math.min(d.from[i], q[i])), hi = [0, 1].map(i => Math.max(d.from[i], q[i])), within = p => [0, 1].every(i => p[i] >= lo[i] && p[i] <= hi[i]);
-        const got = [...handles().filter(h => within(h.at)).map(pick), ...(on('area') ? now().room.zones.filter(z => z.outline.every(p => within(map.P(p)))).map(z => ({ kind: 'zone', i: z.id })) : [])];
+        const got = [...handles().filter(h => boxTakes(d.from, q, shapeOf(h))).map(pick), ...(on('area') ? now().room.zones.filter(z => boxTakes(d.from, q, z.outline.map(map.P))).map(z => ({ kind: 'zone', i: z.id })) : [])];
         st.sel = d.add ? [...d.before, ...got.filter(x => !d.before.some(y => same(x, y)))] : got;
         return refresh();
       }
@@ -311,25 +335,26 @@ export function workspace(ui) {
         if (d.add) { if (d.was) st.sel = st.sel.filter(x => !same(x, d.hit)); } else st.sel = [pick(d.hit)];
       } else if (ITEM[st.tool]) return add(st.tool, plan(q));
       else if (d.area) { const z = { kind: 'zone', i: d.area.id }; st.sel = d.add ? [...st.sel, z] : [z]; }
-      else if (!d.add && !d.grip) st.sel = [];
+      else if (!d.grip && !d.mods) st.sel = [];
       refresh();
     };
     svg.onpointerup = e => end(e, false); svg.onpointercancel = e => end(e, true);
   }
   /** While a kind is hidden its automatic layout was never seen, so the first item placed starts a layout of its own. */
   function add(kind, p) {
-    const { room } = now(), have = on(kind) || room.placed[kind] ? spots(kind) : [], r = land(p, kind, [...still([]), ...(on(kind) ? [] : have)]);
+    const { room } = now(), have = on(kind) || room.placed[kind] ? spots(kind) : [], r = land(p, kind, [...still([]), ...(on(kind) ? [] : have)], [...fixed([]), ...(on(kind) ? [] : have)]);
     st.sel = [{ kind, i: have.length }];
     change(show(setPlaced(survey(), room, kind, [...have, r.p]), kind));
   }
 
   // ---- Actions for the panel and the keyboard ----
-  const removable = () => st.sel.filter(x => ITEM[x.kind] || x.kind === 'zone');
+  const removable = () => st.sel.filter(x => ITEM[x.kind] || x.kind === 'zone' || EXTRA_CAMERAS.includes(x.kind));
   function remove() {
     const gone = removable(), { room } = now();
     if (!gone.length) return;
     let next = survey();
     for (const kind of Object.keys(ITEM)) if (gone.some(x => x.kind === kind)) next = setPlaced(next, room, kind, spots(kind).filter((_, i) => !gone.some(x => same(x, { kind, i }))));
+    for (const x of gone) if (EXTRA_CAMERAS.includes(x.kind)) next = setExtra(next, x.kind, false);
     const zones = gone.filter(x => x.kind === 'zone').map(x => x.i);
     if (zones.length) next = removeZones(next, zones);
     st.sel = [];
@@ -337,11 +362,23 @@ export function workspace(ui) {
   }
   /** Moves the selected ceiling items to the nearest tile middles. */
   function centerInTiles() {
-    const { room } = now();
+    const g = grab(null), to = g.moving.filter(x => CEILING_ITEMS.includes(x.kind)), at = landAll(g.room, to.map(x => g.lists[x.kind][x.i]), g.taken);
     let next = survey();
-    for (const kind of ['speakers', 'arrays']) if (st.sel.some(x => x.kind === kind)) next = setPlaced(next, room, kind, spots(kind).map((p, i) => (picked({ kind, i }) ? tileSpot(room, room.ceiling, p) : p)));
+    for (const kind of CEILING_ITEMS) if (to.some(x => x.kind === kind)) next = setPlaced(next, g.room, kind, g.lists[kind].map((p, i) => { const n = to.findIndex(x => same(x, { kind, i })); return n < 0 ? p : at[n]; }));
     change(next);
   }
+  const middle = pts => [0, 1].map(k => (Math.min(...pts.map(p => p[k])) + Math.max(...pts.map(p => p[k]))) / 2);
+  const movable = () => st.sel.filter(x => ITEM[x.kind] || x.kind === 'zone');
+  /** how: vertical, horizontal or space. Areas go by their middle. Items on walls keep their place. */
+  function arrange(how) {
+    const g = grab(null), items = movable(), { walls } = g.room, from = items.map(x => (x.kind === 'zone' ? middle(zoneOf(x.i).outline) : g.lists[x.kind][x.i]));
+    const to = how === 'space' ? spacePoints(from, walls) : alignPoints(from, how, walls);
+    if (!to) return say(how === 'space' ? 'These are one or two to a line, so there is nothing to space out.' : `Two of these would land on top of each other. Try align ${how === 'vertical' ? 'horizontal' : 'vertical'}.`);
+    let next = put(survey(), g, items.flatMap((x, n) => (ITEM[x.kind] ? [[x.kind, x.i, to[n]]] : [])));
+    items.forEach((x, n) => { if (x.kind === 'zone') { const z = zoneOf(x.i); next = setZone(next, g.room, z.id, { points: z.points.map(p => [p[0] + to[n][0] - from[n][0], p[1] + to[n][1] - from[n][1]]) }); } });
+    change(next, items.some(x => gridded(x.kind)) ? 'Done, to the nearest ceiling tiles.' : undefined);
+  }
+  function addCamera(kind) { st.cam = kind; st.open = 'camera'; st.sel = []; change(show(setExtra(survey(), kind, true), 'camera')); }
   const everything = () => [...handles().map(pick), ...(on('area') ? now().room.zones.map(z => ({ kind: 'zone', i: z.id })) : [])];
   const typing = e => $('dialog').open || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
   document.addEventListener('keyup', e => { if (e.key === ' ') space = false; });
@@ -352,12 +389,12 @@ export function workspace(ui) {
     else if (ctrl && key === 'a') select(everything());
     else if (key === 'escape') { if (st.tool !== 'select') setTool('select'); else select([]); } else if (key === 'delete' || key === 'backspace') { if (!removable().length) return; remove(); } else if (arrow && st.sel.length && !ctrl) {
       const f = planFrame(now().room.walls), by = (e.shiftKey ? 6 : 1) * INCH;
-      change(shifted(grab(null), f.from(arrow.map(x => x * by))));
+      change(shifted(grab(null), f.from(arrow.map(x => x * by)), undefined, null, arrow));
     } else if (key === ' ' && e.target === document.body) space = true;
     else return;
     e.preventDefault();
   });
 
-  const panel = planPanel(ui, { st, now, on, shown, select, setTool, refresh, remove, removable, centerInTiles, spots, zoneOf, show, setShown: keys => quiet(setShown(survey(), keys)) });
+  const panel = planPanel(ui, { st, now, on, shown, select, setTool, refresh, remove, removable, movable, arrange, addCamera, centerInTiles, spots, zoneOf, show, setShown: keys => quiet(setShown(survey(), keys)) });
   return { draw };
 }
