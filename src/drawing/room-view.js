@@ -71,9 +71,10 @@ function furniture(mesh, room, o) {
   } else if (o.kind === 'chair') {
     // The scan says which way a chair lies, not reliably which end is the front. It faces the nearest table.
     const t = room.objects.filter(q => q.kind === 'table').map(q => { const [a, b] = local(q, o.center), k = [Math.max(-q.width / 2, Math.min(q.width / 2, a)), Math.max(-q.depth / 2, Math.min(q.depth / 2, b))]; return [q.center[0] + q.axis[0] * k[0] - q.axis[1] * k[1] - o.center[0], q.center[1] + q.axis[1] * k[0] + q.axis[0] * k[1] - o.center[1]]; }).sort((a, b) => len(a) - len(b))[0];
-    const flip = t && len(t) < 2 && t[0] * -v + t[1] * u < 0; chair(flip ? frame(mesh, o.center, [v, -u]) : g, o.width, o.depth, y1);
+    const flip = !o.faced && t && len(t) < 2 && t[0] * -v + t[1] * u < 0; chair(flip ? frame(mesh, o.center, [v, -u]) : g, o.width, o.depth, y1);
   } else if (o.kind === 'sofa') { g.box(x, [y0, y0 + o.height * 0.5], z, '#66707a'); g.box(x, [y0 + o.height * 0.5, y1], [z[0], z[0] + o.depth * 0.3], '#66707a'); }
   else if (o.kind === 'television') g.box(x, [y0, y1], z, '#1c2126');
+  else if (o.kind === 'lectern') { g.box(x.map(v => v * 0.8), [y0, y1 - 0.06], z.map(v => v * 0.7), '#7a5a3e'); g.box(x, [y1 - 0.06, y1], z, '#94704f'); }
   else g.box(x, [y0, y1], z, { storage: '#a08a6c', refrigerator: '#d8dcde', sink: '#d8dcde', toilet: '#e8eaea', bathtub: '#e8eaea', bed: '#9aa7b5', fireplace: '#8b6f5c', stairs: '#a39a8c' }[o.kind] ?? '#9c958a');
 }
 

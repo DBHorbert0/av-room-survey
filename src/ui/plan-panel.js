@@ -1,7 +1,7 @@
 // The list beside the plan: what is selected, then a card for each kind of item. A card shows one line and an add button; open, it holds what is needed to manage that kind, with the numbers behind Details. Screen code.
 import { LAYERS, METHOD_LAYERS, BUFFER, CALC_INPUTS } from '../model/calc-inputs.js';
 import { STANDS } from '../model/mounts.js';
-import { setCalc, setInReport, setPlaced, setZone, setCeiling, setBuffer, setHidden, setShown, CEILING_ITEMS } from '../model/calcs.js';
+import { setCalc, setInReport, setPlaced, setZone, setCeiling, setBuffer, setHidden, setShown, setPerson, CEILING_ITEMS } from '../model/calcs.js';
 import { NAMES as KINDS, CAMERAS, CONTENTS, baseOf, isCamera, isDisplay, siblings, itemName, isHidden, groupOf } from '../model/kinds.js';
 import { viewModel, gapOf } from '../calculators/survey-calcs.js';
 import { displaysTogether, camerasTogether } from '../calculators/together.js';
@@ -10,18 +10,20 @@ import { ZONE_TYPES, SHAPES, zoneSize, zoneDims, resizeZone } from '../model/zon
 import { TILES, ceilingGrid, offTile } from '../model/ceiling.js';
 import { calcText, zoomWords } from '../calculators/calc-text.js';
 import { SHOTS, zoomAngle, shotFrame, zoomFor } from '../calculators/shots.js';
-import { drawShot, previewScene, lastShot } from './shot-preview.js';
+import { drawShot, previewScene, lastShot, subjectOf } from './shot-preview.js';
 import { COLORS, BANDS, HEAT, heatOf, colorOf, zoneLabel } from '../drawing/coverage.js';
 import { formatArea, formatFtIn } from '../model/units.js';
 import { calcForm } from './calcs.js';
+import { PEOPLE, isStanding } from '../model/people.js';
+import { FURNITURE, setFurniture, moveFurniture, restoreFurniture } from '../model/furniture.js';
 import { ITEM, describe } from './workspace.js';
 
-const NAMES = { area: 'Areas', display: 'Displays', speakers: 'Ceiling speakers', arrays: 'Ceiling mics', table: 'Table mics', camera: 'Cameras', tiles: 'Ceiling tiles' };
+const NAMES = { area: 'Areas', people: 'People', furniture: 'Furniture', display: 'Displays', speakers: 'Ceiling speakers', arrays: 'Ceiling mics', table: 'Table mics', camera: 'Cameras', tiles: 'Ceiling tiles' };
 const METHODS = { ratio4: '4x', ratio6: '6x', ratio8: '8x', bdm: 'DISCAS text', adm: 'DISCAS pixels', desktop: 'Desktop', legrand: 'Legrand' };
 const EYE = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 20 20 4"/></svg>';
 const CONE = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 3 19q9 4 18 0z"/><path class="slash" d="M4 20 20 4"/></svg>';
 const AIM = { vipcam: 'vip', prescam: 'presenter' };
-const ADD = { area: 'Draw an area', display: 'Add a display', speakers: 'Add ceiling speakers', arrays: 'Add ceiling mics', table: 'Add table mics' };
+const ADD = { area: 'Draw an area', people: 'Place people', furniture: 'Place furniture', display: 'Add a display', speakers: 'Add ceiling speakers', arrays: 'Add ceiling mics', table: 'Add table mics' };
 const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** ws: the workspace's state and actions. */
@@ -34,21 +36,30 @@ export function planPanel(ui, ws) {
   const high = c => (c.result.link === 'above' ? c.result.display.bottom : c.values.height);
 
   const groupName = g => `Group ${survey().calcs.groups.indexOf(g) + 1}`;
-  /** An area's own buffer. VIP areas start with none, the others with the setting on the Areas card. */
+  /** An area's own buffer at walls. VIP areas start with none, the others with the setting on the Areas card. */
   function zoneBuffer(z) {
     const all = { ...BUFFER, ...survey().calcs?.buffer }, same = z.type === 'vip' ? 'None, usual for VIP' : `Same as all areas (${all.on ? formatFtIn(all.size) : 'none'})`, own = z.buffer;
-    return `<div class="chips" role="group" aria-label="Buffer at the edges of this area"><span>Buffer at its edges</span>${chip('zbuf', '', same, own == null)}${z.type === 'vip' && !own ? '' : chip('zbuf', 0, 'None', own === 0)}${chip('zbuf', 'own', own ? formatFtIn(own) : 'Set one', !!own)}</div>${own ? `<label class="field">Within: <b id="p-zbuf-text">${esc(formatFtIn(own))}</b> of its edges<input type="range" id="p-zbuf" min="3" max="${Math.round(BUFFER.most / 0.0254)}" step="3" value="${Math.round(own / 0.0254)}"></label>` : ''}`;
+    return `<div class="chips" role="group" aria-label="Buffer at walls for this area"><span>Buffer at walls</span>${chip('zbuf', '', same, own == null)}${z.type === 'vip' && !own ? '' : chip('zbuf', 0, 'None', own === 0)}${chip('zbuf', 'own', own ? formatFtIn(own) : 'Set one', !!own)}</div>${own ? `<label class="field">Within: <b id="p-zbuf-text">${esc(formatFtIn(own))}</b> of a wall<input type="range" id="p-zbuf" min="3" max="${Math.round(BUFFER.most / 0.0254)}" step="3" value="${Math.round(own / 0.0254)}"></label>` : ''}`;
   }
+  const sizeOf = o => `${formatFtIn(o.width)} x ${formatFtIn(o.depth)}, ${formatFtIn(o.height)} high`;
+  /** What someone looks at, as a list to pick from. */
+  function lookPicker(p) {
+    const { room, all } = ws.now(), list = [['', p.type === 'presenter' ? 'The audience' : 'The nearest display'], ...Object.keys(all).filter(isDisplay).map(k => [k, itemName(survey(), k)]), ['camera', 'The camera being previewed'], ...Object.keys(all).filter(isCamera).map(k => [k, itemName(survey(), k)]), ...room.people.filter(q => q.id !== p.id).map(q => [q.id, q.name])];
+    return `<label class="field">${esc(p.name)} looks at<select data-look-of="${p.id}">${list.map(([k, t]) => `<option value="${k}"${k === (p.look ?? '') ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+  }
+  const personParts = p => `<div class="chips" role="group" aria-label="Who">${Object.entries(PEOPLE).map(([k, t]) => chip('who-is', k, t.name, p.type === k, t.color)).join('')}</div>
+    <div class="chips" role="group" aria-label="Posture">${chip('posture', '', 'Seated', !isStanding(p))}${chip('posture', 1, 'Standing', isStanding(p))}</div>${lookPicker(p)}`;
   function selected() {
     const { sel } = st, { room } = ws.now();
     if (!sel.length) return '';
-    const kinds = [...new Set(sel.map(x => x.kind))], lone = sel.length === 1 ? sel[0] : null, only = kinds.length === 1 ? kinds[0] : null, z = lone?.kind === 'zone' && ws.zoneOf(lone.i);
-    const words = { zone: 'area', ...ITEM, ...Object.fromEntries(kinds.filter(k => !ITEM[k] && k !== 'zone').map(k => [k, /^far/.test(k) ? `farthest viewer${siblings(survey(), 'display').length > 1 ? ` of ${itemName(survey(), k.replace('far', 'display')).toLowerCase()}` : ''}` : itemName(survey(), k).replace(/^[A-Z](?=[a-z])/, x => x.toLowerCase())])) }, alike = ws.alike().length, bunch = ws.picks().length && groupOf(survey(), ws.picks()[0]), gone = ws.removable().length, line = ws.movable().length;
-    const title = bunch && ws.picks().length === sel.length && sel.length > 1 && !ws.groupable().length ? groupName(bunch) : z ? `${zoneLabel(z)} area` : lone ? words[only][0].toUpperCase() + words[only].slice(1) : `${sel.length} selected`;
-    const about = z ? `${[...new Set([describe(z), formatArea(zoneSize(z))])].join(', ')}. ${ZONE_TYPES[z.type].about}` : lone ? '' : kinds.map(k => (isCamera(k) || isDisplay(k) ? itemName(survey(), k) : many(sel.filter(x => x.kind === k).length, words[k]))).join(', ');
+    const kinds = [...new Set(sel.map(x => x.kind))], lone = sel.length === 1 ? sel[0] : null, only = kinds.length === 1 ? kinds[0] : null, z = lone?.kind === 'zone' && ws.zoneOf(lone.i), who = lone?.kind === 'person' && ws.personOf(lone.i), o = lone?.kind === 'object' && ws.objectOf(lone.i);
+    const words = { zone: 'area', person: 'person', object: 'piece of furniture', ...ITEM, ...Object.fromEntries(kinds.filter(k => !ITEM[k] && !['zone', 'person', 'object'].includes(k)).map(k => [k, /^far/.test(k) ? `farthest viewer${siblings(survey(), 'display').length > 1 ? ` of ${itemName(survey(), k.replace('far', 'display')).toLowerCase()}` : ''}` : itemName(survey(), k).replace(/^[A-Z](?=[a-z])/, x => x.toLowerCase())])) }, alike = ws.alike().length, bunch = ws.picks().length && groupOf(survey(), ws.picks()[0]), gone = ws.removable().length, line = ws.movable().length;
+    const title = bunch && ws.picks().length === sel.length && sel.length > 1 && !ws.groupable().length ? groupName(bunch) : z ? `${zoneLabel(z)} area` : who ? who.name : o ? o.label : lone ? words[only][0].toUpperCase() + words[only].slice(1) : `${sel.length} selected`;
+    const about = z ? `${[...new Set([describe(z), formatArea(zoneSize(z))])].join(', ')}. ${ZONE_TYPES[z.type].about}` : who ? PEOPLE[who.type].about : o ? `${sizeOf(o)}. ${o.placed ? 'Placed by you.' : o.moved ? 'From the scan, moved by you.' : 'From the scan.'}` : lone ? '' : kinds.map(k => (isCamera(k) || isDisplay(k) ? itemName(survey(), k) : k === 'person' ? (m => `${m} ${m === 1 ? 'person' : 'people'}`)(sel.filter(x => x.kind === k).length) : k === 'object' ? many(sel.filter(x => x.kind === k).length, 'piece') + ' of furniture' : many(sel.filter(x => x.kind === k).length, words[k]))).join(', ');
     return `<div class="calc picked"><h3>${esc(title)}</h3>${about ? `<p>${esc(about)}</p>` : ''}
       ${z ? `<div class="chips" role="group" aria-label="Kind of area">${Object.entries(ZONE_TYPES).map(([k, t]) => chip('retype', k, t.name, z.type === k, t.color)).join('')}</div>${z.type === 'exclude' ? '' : zoneBuffer(z)}` : ''}
-      <div class="tools small">${z ? `<button id="p-edit">${zoneDims(z) ? 'Name and size' : 'Name'}</button>` : ''}${ws.groupable().length ? '<button id="p-group">Group</button>' : ''}${bunch ? '<button id="p-ungroup">Ungroup</button>' : ''}${sel.length > 1 && sel.every(x => isDisplay(x.kind)) ? '<button id="p-row">Side by side</button>' : ''}${ws.picks().length ? `<button id="p-out">Hide${ws.picks().length > 1 ? ` ${ws.picks().length}` : ''}</button>` : ''}${z?.shape === 'group' ? '<button id="p-separate">Separate</button>' : ''}${alike ? `<button id="p-combine">Combine ${alike} areas</button>` : ''}${gone ? `<button id="p-remove" class="danger">Remove${gone > 1 ? ` ${gone}` : ''}</button>` : ''}${room.ceiling && sel.some(x => CEILING_ITEMS.includes(x.kind) && offTile(room, ws.spots(x.kind)[x.i])) ? '<button id="p-tile">Center in tiles</button>' : ''}${/^far/.test(only) && room.placed[only] ? '<button id="p-far">Find farthest for me</button>' : ''}</div>
+      ${who ? personParts(who) : ''}
+      <div class="tools small">${o ? `<button id="p-size">Name and size</button><button id="p-quarter">Turn 90°</button>${o.moved ? '<button id="p-back">Back to its scanned place</button>' : ''}` : ''}${ws.copyable().length ? `<button id="p-copy">Copy</button>${st.clip ? '<button data-paste>Paste</button>' : ''}` : ''}${z ? `<button id="p-edit">${zoneDims(z) ? 'Name and size' : 'Name'}</button>` : ''}${ws.groupable().length ? '<button id="p-group">Group</button>' : ''}${bunch ? '<button id="p-ungroup">Ungroup</button>' : ''}${sel.length > 1 && sel.every(x => isDisplay(x.kind)) ? '<button id="p-row">Side by side</button>' : ''}${ws.picks().length ? `<button id="p-out">Hide${ws.picks().length > 1 ? ` ${ws.picks().length}` : ''}</button>` : ''}${z?.shape === 'group' ? '<button id="p-separate">Separate</button>' : ''}${alike ? `<button id="p-combine">Combine ${alike} areas</button>` : ''}${gone ? `<button id="p-remove" class="danger">Remove${gone > 1 ? ` ${gone}` : ''}</button>` : ''}${room.ceiling && sel.some(x => CEILING_ITEMS.includes(x.kind) && offTile(room, ws.spots(x.kind)[x.i])) ? '<button id="p-tile">Center in tiles</button>' : ''}${/^far/.test(only) && room.placed[only] ? '<button id="p-far">Find farthest for me</button>' : ''}</div>
       ${sel.length > 1 && ws.followers().length ? `<div class="tools small"><button data-arrange="vertical">Align vertical</button><button data-arrange="horizontal">Align horizontal</button>${line > 2 ? '<button data-arrange="space">Space evenly</button>' : ''}</div>` : ''}</div>`;
   }
 
@@ -64,11 +75,12 @@ export function planPanel(ui, ws) {
     const n = ws.spots(kind).length;
     return `${problem(t)}<div class="tools small"><button data-add="${kind}" aria-pressed="${st.tool === kind}">${st.tool === kind ? 'Done adding' : `Add ${ITEM[kind]}s`}</button>${n > 1 ? `<button data-all="${kind}">Select all ${n}</button>` : ''}${c.result?.placed ? `<button data-auto="${kind}">Automatic layout</button>` : ''}${inputs(kind)}</div>${details(kind, t, open)}`;
   }
+  let host = null; // the display or camera whose section holds the panel for what is selected
   const shows = kind => ws.on(isCamera(kind) ? 'camera' : 'display') && !isHidden(survey(), kind);
   const eye = (list, name) => `<button type="button" class="eye" data-eye="${list.join(' ')}" aria-pressed="${list.some(shows)}" aria-label="Show ${esc(name)} on the plan">${EYE}</button>`;
   const coned = kind => shows(kind) && !heatOf(ws.shown()) && !isHidden(survey(), 'cover') && !isHidden(survey(), `cover:${kind}`);
   /** One display or camera, as a section that opens inside its card. */
-  const section = (kind, t, inner) => { const name = itemName(survey(), kind); return `<div class="item" data-k="${kind}"><div class="ihead">${eye([kind], name)}${isCamera(kind) ? `<button type="button" class="eye" data-fov="${kind}" aria-pressed="${shows(kind) && !isHidden(survey(), `fov:${kind}`)}" aria-label="Show what ${esc(name)} sees on the plan">${CONE}</button>` : `<button type="button" class="eye" data-cone="${kind}" aria-pressed="${coned(kind)}" aria-label="Show the viewing coverage of ${esc(name)} on the plan">${CONE}</button>`}<button type="button" class="zone" data-item="${kind}" aria-expanded="${st.items.has(kind)}"><i style="background:${colorOf(kind)}"></i><span>${esc(name)}${t.warnings?.length ? ' <em>!</em>' : ''}</span><small>${esc(t.error ? 'Needs input' : t.headline.replace(' of the area in view', ' in view'))}</small></button></div>${st.items.has(kind) ? `<div class="inner">${inner()}</div>` : ''}</div>`; };
+  const section = (kind, t, inner) => { const name = itemName(survey(), kind); return `<div class="item" data-k="${kind}"><div class="ihead">${eye([kind], name)}${isCamera(kind) ? `<button type="button" class="eye" data-fov="${kind}" aria-pressed="${shows(kind) && !isHidden(survey(), `fov:${kind}`)}" aria-label="Show what ${esc(name)} sees on the plan">${CONE}</button>` : `<button type="button" class="eye" data-cone="${kind}" aria-pressed="${coned(kind)}" aria-label="Show the viewing coverage of ${esc(name)} on the plan">${CONE}</button>`}<button type="button" class="zone" data-item="${kind}" aria-expanded="${st.items.has(kind)}"><i style="background:${colorOf(kind)}"></i><span>${esc(name)}${t.warnings?.length ? ' <em>!</em>' : ''}</span><small>${esc(t.error ? 'Needs input' : t.headline.replace(' of the area in view', ' in view'))}</small></button></div>${st.items.has(kind) ? `<div class="inner">${host === kind ? selected() : ''}${inner()}</div>` : ''}</div>`; };
   /** The sections of one card, with groups held together. draw(kind) makes one section. */
   function sections(list, draw) {
     const done = new Set();
@@ -113,15 +125,15 @@ export function planPanel(ui, ws) {
   // The zoom slider runs on a scale where each doubling takes the same distance, 0 to 1000.
   const zoomAt = (range, x) => range.most ** (x / 1000), zoomTo = (range, z) => Math.round(1000 * Math.log(z) / Math.log(range.most));
   /** The picture sent to the far end, from where the lens is. */
-  const picture = (c, one) => `<canvas data-c="shot" role="img" aria-label="Preview of the picture sent to the far end"></canvas>
-      ${one ? `<div class="chips" role="group" aria-label="Person shown">${chip('spot', 'far', `Farthest spot, ${formatFtIn(c.result.far)}`, st.spot === 'far')}${chip('spot', 'near', `Nearest, ${formatFtIn(c.result.near)}`, st.spot === 'near')}</div>` : ''}
-      <div class="chips" role="group" aria-label="Looking at">${chip('look', 'ahead', !one ? 'People look at the display' : c.result.faces ? 'Looks at the audience' : 'Looks at the display', st.look === 'ahead')}${chip('look', 'camera', 'At the camera', st.look === 'camera')}</div>
+  const picture = (c, one, { people } = ws.now().room, who = one && subjectOf(ws.now().room, c.kind, st.spot), him = people.find(p => p.id === who)) => `<canvas data-c="shot" role="img" aria-label="Preview of the picture sent to the far end"></canvas>
+      ${one ? `<div class="chips" role="group" aria-label="Person shown">${people.filter(p => p.type === AIM[baseOf(c.kind)]).map(p => chip('spot', p.id, p.name, who === p.id)).join('')}${chip('spot', 'far', `Farthest spot, ${formatFtIn(c.result.far)}`, who === 'far')}${chip('spot', 'near', `Nearest, ${formatFtIn(c.result.near)}`, who === 'near')}</div>` : ''}
+      ${him ? lookPicker(him) : !one && people.length ? '<p>Shows the people placed on the plan.</p>' : `<div class="chips" role="group" aria-label="Looking at">${chip('look', 'ahead', !one ? 'People look at the display' : c.result.faces ? 'Looks at the audience' : 'Looks at the display', st.look === 'ahead')}${chip('look', 'camera', 'At the camera', st.look === 'camera')}</div>`}
       <p data-c="angle">&nbsp;</p>`;
   /** What the far end sees of someone in the area, and the camera's zoom from its widest view until the picture goes soft. */
   function shotView(c) {
     const { range, zoom, shots } = c.result, wide = c.from.hfov === 'survey', share = z => Math.log(z) / Math.log(range.most) * 100;
     const part = (from, to, cls, name) => (to / from > 1.001 ? `<i class="${cls}" style="width:${(share(to) - share(from)).toFixed(1)}%">${share(to) - share(from) > 17 ? name : ''}</i>` : '');
-    return `<div class="chips" role="group" aria-label="Zoom to">${[['fit', 'Fit the area', wide], ...shots.map(x => [x.shot, SHOTS[x.shot].name, !wide && st.spot === 'far' && Math.abs(zoom / x.zoom - 1) < 0.01])].map(([k, t, on]) => chip('shot', k, t, on)).join('')}</div>
+    return `<div class="chips" role="group" aria-label="Zoom to">${[['fit', 'Fit the area', wide], ...shots.map(x => [x.shot, SHOTS[x.shot].name, !wide && Math.abs(zoom / x.zoom - 1) < 0.01])].map(([k, t, on]) => chip('shot', k, t, on)).join('')}</div>
       ${picture(c, true)}
       ${range.most > 1.001 ? `<label class="field">Zoom: <b data-c="zoom-text">${esc(zoomWords(range, zoom))}</b><input type="range" data-c="zoom" min="0" max="1000" step="1" value="${zoomTo(range, zoom)}"></label>
       <div class="zones" aria-hidden="true">${part(1, range.optical, 'opt', 'Optical')}${part(range.optical, range.clean, 'dig', 'Digital')}${part(range.clean, range.most, 'soft', 'Soft')}</div>` : '<p>This camera has no zoom.</p>'}`;
@@ -135,23 +147,34 @@ export function planPanel(ui, ws) {
       <div class="chips" role="group" aria-label="Add a camera"><span>Add a camera</span>${CAMERAS.map(k => chip('more-of', k, KINDS[k].replace(' camera', ''), false)).join('')}</div><div class="tools small">${groupAll(list, 'cameras')}${print('camera', 'Print in the report')}</div>`;
   }
   function cameraParts(room, c, kind, t, open) {
-    const v = c.values, base = baseOf(kind), own = base !== 'camera', zones = room.zones.filter(z => z.type === AIM[base]), fov = c.result?.hfov;
-    const aims = zones.length > 1 ? `<div class="chips" role="group" aria-label="Aim at"><span>Aim at${v.aim ? '' : `, now ${esc((c.result?.zones ?? []).map(zoneLabel).join(' and '))}`}</span>${chip('aim', '', 'Automatic', !v.aim)}${zones.map(z => chip('aim', z.id, zoneLabel(z), v.aim === z.id)).join('')}${chip('aim', 'all', 'All', v.aim === 'all')}</div>` : '';
+    const v = c.values, base = baseOf(kind), own = base !== 'camera', people = room.people.filter(p => p.type === AIM[base]), zones = [...room.zones.filter(z => z.type === AIM[base]), ...people], label = z => z.name || zoneLabel(z), fov = c.result?.hfov;
+    const aims = zones.length > 1 ? `<div class="chips" role="group" aria-label="Aim at"><span>Aim at${v.aim ? '' : `, now ${esc((c.result?.zones ?? []).map(zoneLabel).join(' and '))}`}</span>${chip('aim', '', 'Automatic', !v.aim)}${zones.map(z => chip('aim', z.id, label(z), v.aim === z.id)).join('')}${chip('aim', 'all', 'All', v.aim === 'all')}</div>` : '';
     const places = [...(own ? [] : [['above', 'Above display'], ['below', 'Below display']]), ['wall', 'On a wall'], ...STANDS.camera];
     return `${problem(t)}${aims}${t.error ? '' : `${mounts(c.result.link ? v.mount : STANDS.camera.some(x => x[0] === v.mount) ? v.mount : 'wall', places)}
         ${own ? shotView(c) : picture(c, false) + slider('fov', 'Horizontal field of view', `${fov} degrees`, 30, 140, 5, fov)}
         ${slider('high', own || !c.result.link ? 'Lens height' : c.result.link === 'above' ? 'Bottom of the display, the camera follows' : 'Lens height, the display follows', formatFtIn(high(c)), 12, Math.max(own ? 144 : 96, Math.floor(room.ceilingHeight / 0.0254)), 1, Math.round(high(c) / 0.0254))}`}
-      <div class="tools small">${own && !zones.length ? `<button data-draw="${AIM[base]}">Draw a ${AIM[base] === 'vip' ? 'VIP' : 'presenter'} area</button>` : ''}${c.from.facing === 'entered' ? '<button data-face>Face the area</button>' : ''}${inputs(kind, own ? 'Camera specs' : undefined)}${ws.canRemove(kind) ? `<button class="danger" data-drop="${kind}">Remove</button>` : ''}</div>${details(kind, t, open)}`;
+      <div class="tools small">${own && !zones.length ? `<button data-draw="${AIM[base]}">Draw a ${AIM[base] === 'vip' ? 'VIP' : 'presenter'} area</button><button data-who="${AIM[base]}">Place a ${AIM[base] === 'vip' ? 'VIP' : 'presenter'}</button>` : ''}${c.from.facing === 'entered' ? '<button data-face>Face the area</button>' : ''}${inputs(kind, own ? 'Camera specs' : undefined)}${ws.canRemove(kind) ? `<button class="danger" data-drop="${kind}">Remove</button>` : ''}</div>${details(kind, t, open)}`;
   }
   function areaCard(room) {
     const drawing = st.tool === 'area', buffer = { ...BUFFER, ...survey().calcs?.buffer };
     return `<div class="chips" role="group" aria-label="Draw an area"><span>${drawing ? 'Drawing on the plan' : 'Draw an area'}</span>${Object.entries(ZONE_TYPES).map(([k, t]) => chip('draw', k, t.name, drawing && st.type === k, t.color)).join('')}</div>
       ${drawing ? `<div class="chips" role="group" aria-label="Shape"><span>Shape</span>${Object.entries(SHAPES).map(([k, t]) => chip('shape', k, t.name ?? t, st.shape === k)).join('')}</div>` : ''}
       ${room.zones.length ? room.zones.map(z => `<button type="button" class="zone" data-zone="${esc(z.id)}" aria-pressed="${st.sel.some(x => x.i === z.id)}"><i style="background:${ZONE_TYPES[z.type].color}"></i><span>${esc(zoneLabel(z))}${z.name ? ` <small>${ZONE_TYPES[z.type].name}</small>` : ''}</span><small>${esc(describe(z))}</small></button>`).join('') : '<p>None drawn, so the whole room counts as seating.</p>'}
-      <label class="tick"><input type="checkbox" id="p-buffer"${buffer.on ? ' checked' : ''}> Buffer coverage at zone edges</label>
-      ${buffer.on ? `<label class="field">Within: <b id="p-near-text">${esc(formatFtIn(buffer.size))}</b> of an edge or a wall<input type="range" id="p-near" min="3" max="${Math.round(BUFFER.most / 0.0254)}" step="3" value="${Math.round(buffer.size / 0.0254)}"></label>` : ''}
-      <p>Gaps in coverage inside the buffer are not flagged. It does not change sizes or distances. Select an area to give it its own.</p>
+      <label class="tick"><input type="checkbox" id="p-buffer"${buffer.on ? ' checked' : ''}> Buffer coverage at walls</label>
+      ${buffer.on ? `<label class="field">Within: <b id="p-near-text">${esc(formatFtIn(buffer.size))}</b> of a wall<input type="range" id="p-near" min="3" max="${Math.round(BUFFER.most / 0.0254)}" step="3" value="${Math.round(buffer.size / 0.0254)}"></label>` : ''}
+      <p>Gaps in coverage inside the buffer are not flagged. It does not change sizes or distances. Select an area to give it its own. VIP areas start with none.</p>
       <details data-more="areas"><summary>What each kind does</summary><ul>${Object.values(ZONE_TYPES).map(t => `<li><b>${t.name}.</b> ${esc(t.about)}</li>`).join('')}</ul></details>`;
+  }
+  function peopleCard(room) {
+    const adding = st.tool === 'people';
+    return `<div class="chips" role="group" aria-label="Place"><span>${adding ? 'Tap the plan to place' : 'Place on the plan'}</span>${Object.entries(PEOPLE).map(([k, t]) => chip('who', k, t.name, adding && st.who === k, t.color)).join('')}</div>
+      ${room.people.length ? room.people.map(p => `<button type="button" class="zone" data-person="${p.id}" aria-pressed="${st.sel.some(x => x.i === p.id)}"><i style="background:${PEOPLE[p.type].color}"></i><span>${esc(p.name)}</span><small>${isStanding(p) ? 'Standing' : 'Seated'}</small></button>${st.sel.length === 1 && st.sel[0].i === p.id ? '' : lookPicker(p)}`).join('') : '<p>None placed. A VIP or presenter camera can aim at someone placed here, without an area.</p>'}`;
+  }
+  function furnitureCard(room) {
+    const adding = st.tool === 'furniture', chairs = room.objects.filter(o => o.kind === 'chair'), rest = room.objects.filter(o => o.kind !== 'chair');
+    return `<div class="chips" role="group" aria-label="Place"><span>${adding ? 'Tap the plan to place' : 'Place on the plan'}</span>${Object.entries(FURNITURE).map(([k, t]) => chip('what', k, t.name, adding && st.what === k)).join('')}</div>
+      ${rest.map(o => `<button type="button" class="zone" data-object="${esc(o.id)}" aria-pressed="${st.sel.some(x => x.i === o.id)}"><i style="background:${COLORS.furniture}"></i><span>${esc(o.label)}${o.placed ? '' : ' <small>Scanned</small>'}</span><small>${esc(`${formatFtIn(o.width)} x ${formatFtIn(o.depth)}`)}</small></button>`).join('')}
+      ${chairs.length ? `<div class="tools small"><button id="p-chairs">Select ${chairs.length === 1 ? 'the chair' : `all ${chairs.length} chairs`}</button></div>` : ''}<p>Table microphones and camera previews use this furniture too.</p>`;
   }
   function tileCard(room, open) {
     const c = room.ceiling, chips = `<div class="chips" role="group" aria-label="Tile size">${c ? '' : '<span>Pick the tile size to add a grid</span>'}${Object.entries(TILES).map(([k, t]) => chip('tile', k, t, c?.tile === k)).join('')}</div>`;
@@ -165,18 +188,20 @@ export function planPanel(ui, ws) {
   function draw() {
     const box = $('calcs'), { room, all } = ws.now(), open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.more));
     if (!room.walls.length) { box.innerHTML = '<p>Add walls to the room first.</p>'; return; }
-    // Picking a display or camera on the plan opens its section, once, if its card is open.
-    const lone = st.sel.length === 1 ? st.sel[0].kind : null;
-    if (lone !== st.last && lone && ((isCamera(lone) && st.open.has('camera')) || (isDisplay(lone) && st.open.has('display')))) st.items.add(lone);
+    // Picking one item on the plan opens its card, once. focus() brings it into view.
+    const one = st.tool === 'select' && st.sel.length === 1 ? st.sel[0] : null, lone = one && `${one.kind} ${one.i ?? ''}`, home = one && (/^far/.test(one.kind) ? 'display' : ws.layerOf(one.kind));
+    if (one && lone !== st.last) { st.open.add(home); if (isCamera(one.kind) || isDisplay(one.kind)) st.items.add(one.kind); st.focus = one; }
     st.last = lone;
+    const inside = one && st.open.has(home); // the panel for one item sits in its card, for several above the cards
+    host = inside && st.items.has(one.kind) ? one.kind : null;
     const texts = Object.fromEntries(Object.keys(all).map(k => [k, calcText(all[k])])), cams = Object.keys(all).filter(isCamera), screens = Object.keys(all).filter(isDisplay), group = k => (k === 'camera' ? cams : k === 'display' ? screens : [k]);
     const on = k => ws.on(k) && (k !== 'tiles' || !!room.ceiling);
-    const line = k => (k === 'area' ? (room.zones.length ? many(room.zones.length, 'area') : 'None drawn') : k === 'tiles' ? (room.ceiling ? TILES[room.ceiling.tile] : 'No grid') : k === 'camera' && cams.length > 1 ? many(cams.length, 'camera') : k === 'display' && screens.length > 1 ? many(screens.length, 'display') : texts[k].error ? 'Needs input' : `${texts[k].headline}${all[k].result.placed ? ', placed by hand' : ''}`);
-    const card = k => (k === 'area' ? areaCard(room) : k === 'tiles' ? tileCard(room, open) : k === 'camera' ? cameraCard(room, all, texts, open) : k === 'display' ? displayCard(all, texts, open) : itemCard(k, all[k], texts[k], open));
-    box.innerHTML = `${selected()}<div class="layers"><div class="tools small"><button id="p-show">Show all</button><button id="p-hide">Hide all</button><button id="p-expand">Expand all</button><button id="p-collapse">Collapse all</button></div>
+    const line = k => (k === 'area' ? (room.zones.length ? many(room.zones.length, 'area') : 'None drawn') : k === 'people' ? (room.people.length ? room.people.map(p => p.name).join(', ') : 'None placed') : k === 'furniture' ? (room.objects.length ? many(room.objects.length, 'piece') : 'None') : k === 'tiles' ? (room.ceiling ? TILES[room.ceiling.tile] : 'No grid') : k === 'camera' && cams.length > 1 ? many(cams.length, 'camera') : k === 'display' && screens.length > 1 ? many(screens.length, 'display') : texts[k].error ? 'Needs input' : `${texts[k].headline}${all[k].result.placed ? ', placed by hand' : ''}`);
+    const card = k => (k === 'area' ? areaCard(room) : k === 'people' ? peopleCard(room) : k === 'furniture' ? furnitureCard(room) : k === 'tiles' ? tileCard(room, open) : k === 'camera' ? cameraCard(room, all, texts, open) : k === 'display' ? displayCard(all, texts, open) : itemCard(k, all[k], texts[k], open));
+    box.innerHTML = `${inside ? '' : selected()}<div class="layers"><div class="tools small"><button id="p-show">Show all</button><button id="p-hide">Hide all</button><button id="p-expand">Expand all</button><button id="p-collapse">Collapse all</button>${st.clip && !st.sel.length ? '<button data-paste>Paste</button>' : ''}</div>
       ${LAYERS.map(k => { const notes = group(k).reduce((n, x) => n + (texts[x]?.warnings?.length ?? 0), 0), name = NAMES[k].toLowerCase(), adding = st.tool === k; return `<div class="layer"><div class="head"><button type="button" class="eye" data-layer="${k}" aria-pressed="${on(k)}" aria-label="Show ${name} on the plan">${EYE}</button>
         <button type="button" class="open" data-open="${k}" aria-expanded="${st.open.has(k)}"><i style="background:${COLORS[k]}"></i><span><b>${NAMES[k]}</b><small>${esc(line(k))}${notes ? ` <em>${many(notes, 'warning')}</em>` : ''}</small></span></button>${ADD[k] ? `<button type="button" class="plus" data-add="${k}" aria-pressed="${adding}" aria-label="${adding ? 'Done adding' : ADD[k]}">${adding ? 'Done' : '+'}</button>` : ''}</div>
-        ${st.open.has(k) ? `<div class="calc">${card(k)}</div>` : ''}</div>`; }).join('')}</div>
+        ${st.open.has(k) ? `<div class="calc">${inside && !host && home === k ? selected() : ''}${card(k)}</div>` : ''}</div>`; }).join('')}</div>
       <div class="tools small">${print('plan', 'Print this plan in the report, with what is showing')}</div>`;
     const click = (id, fn) => { if ($(id)) $(id).onclick = fn; }, each = (attr, fn) => box.querySelectorAll(`[data-${attr}]`).forEach(b => { b.onclick = () => fn(b.getAttribute(`data-${attr}`), b); });
     const need = k => k === 'tiles' && !room.ceiling;
@@ -199,6 +224,15 @@ export function planPanel(ui, ws) {
     if ($('p-gap')) { $('p-gap').oninput = e => { $('p-gap-text').textContent = +e.target.value ? formatFtIn(e.target.value * 0.0254) : 'none'; }; $('p-gap').onchange = e => ws.setGap(e.target.value * 0.0254); }
     each('group', list => ws.group(list.split(' '))); each('ungroup', ws.ungroup); each('pick', id => { const g = survey().calcs.groups.find(x => x.id === id); ws.select(g.kinds.filter(shows).map(kind => ({ kind, i: undefined }))); });
     click('p-group', () => ws.group()); click('p-ungroup', () => ws.ungroup(groupOf(survey(), ws.picks()[0]).id)); click('p-out', () => { const list = ws.picks(); for (const l of ['display', 'camera']) { const mine = list.filter(l === 'camera' ? isCamera : isDisplay); if (mine.length) ws.eye(mine, l); } });
+    each('paste', () => ws.paste()); click('p-copy', ws.copy);
+    each('who', k => { const same = st.tool === 'people' && st.who === k; st.who = k; ws.setTool(same ? 'select' : 'people'); });
+    each('what', k => { const same = st.tool === 'furniture' && st.what === k; st.what = k; ws.setTool(same ? 'select' : 'furniture'); });
+    const pickOne = (kind, layer) => id => { if (!ws.on(layer)) ws.setShown([...ws.shown(), layer]); ws.select([{ kind, i: id }]); };
+    each('person', pickOne('person', 'people')); each('object', pickOne('object', 'furniture'));
+    click('p-chairs', () => { if (!ws.on('furniture')) ws.setShown([...ws.shown(), 'furniture']); ws.select(room.objects.filter(o => o.kind === 'chair').map(o => ({ kind: 'object', i: o.id }))); });
+    box.querySelectorAll('[data-look-of]').forEach(b => { b.onchange = () => ws.look(b.dataset.lookOf, b.value || null); });
+    each('who-is', type => change(setPerson(survey(), room, st.sel[0].i, { type, standing: null }))); each('posture', x => { const p = ws.personOf(st.sel[0].i), up = !!x; change(setPerson(survey(), room, p.id, { standing: up === (p.type === 'presenter') ? null : up })); });
+    click('p-size', () => editObject(ws.objectOf(st.sel[0].i))); click('p-back', () => change(restoreFurniture(survey(), st.sel[0].i))); click('p-quarter', () => { const { id, axis: [u, v] } = ws.objectOf(st.sel[0].i); change(moveFurniture(survey(), room, id, { axis: [-v, u] })); });
     click('p-row', () => ws.row(ws.picks())); click('p-rowall', () => ws.row());
     box.querySelectorAll('[data-view-key]').forEach(b => { const i = CALC_INPUTS.view.find(x => x.key === b.dataset.viewKey); b.onchange = () => { const x = i.options[+b.value][0]; change(setCalc(survey(), 'view', { [i.key]: x === i.default ? null : x })); }; });
     if ($('p-buffer')) $('p-buffer').onchange = e => change(setBuffer(survey(), { on: e.target.checked }));
@@ -215,7 +249,7 @@ export function planPanel(ui, ws) {
     box.querySelectorAll('[data-print]').forEach(b => { b.onchange = () => change(setInReport(survey(), b.dataset.print, b.checked)); });
     click('p-remove', ws.remove); click('p-tile', ws.centerInTiles);
     each('arrange', ws.arrange);
-    each('add', k => { if (k === 'display') return ws.addMore(k); if (k === 'area') st.open.add('area'); start(k); }); each('more-of', ws.addMore);
+    each('add', k => { if (k === 'display') return ws.addMore(k); if (['area', 'people', 'furniture'].includes(k)) st.open.add(k); start(k); }); each('more-of', ws.addMore);
     click('p-combine', ws.combine); click('p-separate', ws.separate);
     each('all', kind => { const all = ws.spots(kind).map((_, i) => ({ kind, i })); if (!ws.on(kind)) flip(kind); ws.select(all); });
     each('draw', type => { if (st.tool === 'area' && st.type === type) return ws.setTool('select'); st.type = type; st.open.add('area'); ws.setTool('area'); });
@@ -246,13 +280,13 @@ export function planPanel(ui, ws) {
     }
     if (part('shot')) {
       const own = baseOf(kind) !== 'camera', canvas = part('shot'); let scene = null;
-      const build = () => { if (scene) return; scene = previewScene(room, all, kind, { spot: st.spot, look: st.look, seen: k => ws.on('display') && !isHidden(survey(), k) }); const { down } = scene;
-        part('angle').textContent = `The lens is ${Math.abs(down) < 1.5 ? 'level with their eyes' : `${formatFtIn(Math.abs(v.height - scene.eyes))} ${down > 0 ? 'above' : 'below'} eye level and looks ${down > 0 ? 'down' : 'up'} at them by ${Math.round(Math.abs(down))} degrees`}${own ? '' : ' at the farthest seat in view'}.`; };
+      const build = () => { if (scene) return; scene = previewScene(room, all, kind, { spot: subjectOf(room, kind, st.spot), look: st.look, seen: k => ws.on('display') && !isHidden(survey(), k) }); const { down } = scene;
+        part('angle').textContent = `The lens is ${Math.abs(down) < 1.5 ? 'level with their eyes' : `${formatFtIn(Math.abs(v.height - scene.eyes))} ${down > 0 ? 'above' : 'below'} eye level and looks ${down > 0 ? 'down' : 'up'} at them by ${Math.round(Math.abs(down))} degrees`}${own ? '' : room.people.length ? ' for the farthest person' : ' at the farthest seat in view'}.`; };
       const frame = (z, draft) => { build(); drawShot(canvas, scene, own ? { draft, range: r.range, zoom: z, whole: c.from.hfov === 'survey' && z === r.zoom, shot: r.shots[0].shot } : { draft, hfov: z }); };
       const go = z => set({ hfov: z == null ? null : +zoomAngle(r.range, Math.max(1, Math.min(r.range.most, z))).toFixed(3) });
       live = z => frame(z, true); lastShot(canvas, kind); setTimeout(() => { if (canvas.isConnected) frame(own ? r.zoom : r.hfov); }, 40); // a drag on the plan redraws the cards many times a second
       each('spot', k => { st.spot = k; draw(); }); each('look', k => { st.look = k; draw(); });
-      if (own) each('shot', k => { if (k === 'fit') return go(null); const f = shotFrame(k, v.headTop); go(zoomFor(r.range, f.width, Math.hypot(r[st.spot], (f.top + f.bottom) / 2 - v.height))); });
+      if (own) each('shot', k => { if (k === 'fit') return go(null); build(); const { at, headTop } = scene.person, f = shotFrame(k, headTop); go(zoomFor(r.range, f.width, Math.hypot(at[0] - scene.eye[0], at[1] - scene.eye[2], (f.top + f.bottom) / 2 - v.height))); });
       if (part('zoom')) {
         part('zoom').oninput = e => { const z = zoomAt(r.range, +e.target.value); part('zoom-text').textContent = zoomWords(r.range, z); live(z); };
         part('zoom').onchange = e => go(zoomAt(r.range, +e.target.value));
@@ -278,6 +312,13 @@ export function planPanel(ui, ws) {
       change(setZone(survey(), room, z.id, { name: $('z-name').value.trim(), ...(to?.some((m, i) => m !== dims[i]) ? resizeZone(z, to) : {}) }));
     });
   }
+  function editObject(o) {
+    dialog(`<h2>${esc(o.label)}</h2><label class="field">Name<input id="o-name" value="${esc(o.label)}"></label>${['Width', 'Depth', 'Height'].map((t, i) => lengthBoxes(`o-${i}`, t, [o.width, o.depth, o.height][i])).join('')}${actions()}`, () => {
+      const size = ['width', 'depth', 'height'].map((t, i) => readOr(`o-${i}`, `the ${t}`));
+      if (size.some(m => !(m > 0.02))) throw new Error('Enter a size above zero.');
+      change(setFurniture(survey(), o.id, { label: $('o-name').value.trim(), size }));
+    });
+  }
   function editEdges(room) {
     const { edge, size } = ceilingGrid(room, room.ceiling);
     dialog(`<h2>Edge tiles</h2><p>On site, measure from the wall to the first grid line. The left and top are as the plan is drawn.</p>${lengthBoxes('t-0', 'Left side of the plan', edge[0])}${lengthBoxes('t-1', 'Top of the plan', edge[1])}${actions()}`, () => {
@@ -286,5 +327,16 @@ export function planPanel(ui, ws) {
       change(setCeiling(survey(), room, { edge: to }));
     });
   }
-  return { draw };
+  /** After something is picked: scrolls just enough to show its card, clear of the plan when that stays on top. */
+  function focus() {
+    const x = st.focus; st.focus = null;
+    if (!x) return;
+    const el = $('calcs').querySelector(`.item[data-k="${x.kind}"]`) ?? $('calcs').querySelector('.picked');
+    if (!el) return;
+    const pick = $('calcs').querySelector('.picked'), plan = $('plan').getBoundingClientRect(), a = (pick ?? el).getBoundingClientRect(), b = el.getBoundingClientRect(), over = window.innerWidth <= 900;
+    // Under a plan that sticks to the top, there is less room and the page scrolls up behind it.
+    const top = over ? Math.min(plan.bottom, 54 + plan.height) + 8 : 12, t = b.top, fits = t >= top - 1 && Math.min(b.bottom, t + 200) <= window.innerHeight;
+    if (!fits) window.scrollBy({ top: t - top, behavior: 'smooth' });
+  }
+  return { draw, focus };
 }

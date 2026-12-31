@@ -5,11 +5,12 @@ import { ZONE_TYPES, zoneSize, zoneOutlines, zoneBorder, inZone } from '../model
 import { baseOf, isDisplay, isCamera, suffix } from '../model/kinds.js';
 import { displaysTogether, camerasTogether, stretchAt } from '../calculators/together.js';
 import { viewBand } from '../calculators/display.js';
+import { PEOPLE, isStanding, lookPoint } from '../model/people.js';
 import { TILES, tileLines, tileSplits } from '../model/ceiling.js';
 import { Sheet, INK, GREY, LIGHT, RED, WHITE } from './sheet.js';
 
 export const COLORS = {
-  area: '#a07800', display: '#1f2a44', speakers: '#1a5fb4', arrays: '#0b7a55', table: '#8a3ab9', camera: '#c2570c', vipcam: '#8c1d4f', prescam: '#6a4bb5', tiles: '#aab2b8',
+  area: '#a07800', display: '#1f2a44', speakers: '#1a5fb4', arrays: '#0b7a55', table: '#8a3ab9', camera: '#c2570c', vipcam: '#8c1d4f', prescam: '#6a4bb5', tiles: '#aab2b8', people: '#b45309', furniture: '#6d4f36',
   ratio4: '#b3261b', ratio6: '#c2570c', ratio8: '#a07800', bdm: '#0b7a55', adm: '#5b6065', desktop: '#8a3ab9', legrand: '#00838f',
 };
 const DISPLAYS = ['#1f2a44', '#b5179e', '#00838f', '#7a5a00', '#5b6065', '#3f51b5'];
@@ -32,6 +33,8 @@ export function planKey(all, layers, room, hidden = []) {
   const r = Object.fromEntries(Object.entries(all).map(([k, c]) => [k, c.result])), out = [];
   const add = (key, text) => { if (layers.includes(key) && text) out.push({ key, color: COLORS[key], text }); };
   if (layers.includes('area')) for (const z of room.zones) out.push({ key: 'area', color: ZONE_TYPES[z.type].color, text: `${zoneLabel(z)}, ${formatArea(zoneSize(z))}` });
+  add('people', room.people.length && `${room.people.length === 1 ? '1 person' : `${room.people.length} people`} placed. The line shows where each one looks`);
+  add('furniture', room.objects.length && count(room.objects.length, 'piece') + ' of furniture');
   const screens = found(all, isDisplay, hidden), cams = found(all, isCamera, hidden), named = (k, plain) => all[k].name ?? plain;
   if (layers.includes('display')) for (const k of screens) out.push({ key: k, color: colorOf(k), text: `${named(k, 'Display')}, ${Math.round(r[k].chosen.diagonal / 0.0254)}" diagonal${screens.length > 1 ? `, content ${r[k].content}` : ''}` });
   add('speakers', r.speakers && count(r.speakers.count, 'ceiling speaker'));
@@ -114,12 +117,18 @@ export function drawPlan(s, box, room, calcs, layers, { fixed = false, pad = 16,
       const tip = [0, 1].map(i => r.center[i] - r.wall.out[i] * Math.min(far, clear(r.center, r.wall.out.map(x => -x)))); // named where the band ends, straight ahead
       if (clear(r.center, r.wall.out.map(x => -x)) > near + 0.3) bandLabels.push([tip, r.wall.out, label, color]);
     }
-    s.poly(viewBand(r, 0, rings.at(-1).far, clear, r.mode === 'legrand', corners).map(P), { stroke: colorOf(d), w: 1.2, fill: null });
+    const cone = viewBand(r, 0, rings.at(-1).far, clear, r.mode === 'legrand', corners);
+    s.poly(cone.map(P), { stroke: colorOf(d), w: 1.2, fill: null });
+    // Open lines from both ends of the image to where the cone starts. Between them no one sees the whole image from a fair angle.
+    for (const e of [-1, 1]) s.line(...P([0, 1].map(i => r.center[i] + r.wall.u[i] * e * r.chosen.width / 2)), ...P(cone[0]), { stroke: colorOf(d), w: 1.2 });
   }
   if (on('tiles') && room.ceiling) for (const [p, q] of [...tileLines(room, room.ceiling), ...tileSplits(room, ['speakers', 'arrays'].filter(on).flatMap(k => spotsOf(k, calcs[k]).spots))]) s.line(...P(p), ...P(q), { stroke: COLORS.tiles, w: 0.5 });
+  const at = ([p, q], o) => P([o.center[0] + (p * o.axis[0] * o.width - q * o.axis[1] * o.depth) / 2, o.center[1] + (p * o.axis[1] * o.width + q * o.axis[0] * o.depth) / 2]); // p and q run from -1 to 1 across it
   for (const o of room.objects) {
     const [ax, az] = o.axis, c = P(o.center), w = o.width * k / 2, d = o.depth * k / 2;
-    s.poly([[-w, -d], [w, -d], [w, d], [-w, d]].map(([p, q]) => [c[0] + p * ax - q * az, c[1] + p * az + q * ax]), { stroke: GREY, w: 0.5, fill: o.kind === 'column' ? LIGHT : null });
+    s.poly([[-w, -d], [w, -d], [w, d], [-w, d]].map(([p, q]) => [c[0] + p * ax - q * az, c[1] + p * az + q * ax]), { stroke: on('furniture') ? COLORS.furniture : GREY, w: on('furniture') ? 1.1 : 0.5, fill: o.kind === 'column' ? LIGHT : null });
+    if (on('furniture') && ['chair', 'sofa', 'lectern'].includes(o.kind) && o.faced) s.line(...at([-0.8, -0.8], o), ...at([0.8, -0.8], o), { stroke: COLORS.furniture, w: 2 }); // its back
+    if (on('furniture') && !['chair', 'column'].includes(o.kind) && Math.min(w, d) > font * 0.8 && Math.max(w, d) * 2 > o.label.length * font * 0.6) s.text(...c, o.label, { size: font * 0.85, color: COLORS.furniture, halo: true });
   }
   if (covers.length) {
     const { missed } = displaysTogether(screens.map(d => calcs[d].result)), step = Math.ceil(missed.length / 250);
@@ -154,6 +163,13 @@ export function drawPlan(s, box, room, calcs, layers, { fixed = false, pad = 16,
     }
     s.circle(...c, 4, { fill: cam.color, stroke: null });
     if (w.mount) s.line(...c, c[0] - w.out[0] * 11, c[1] - w.out[1] * 11, { stroke: cam.color, w: 3 }); // which way it faces
+  }
+  if (on('people')) for (const p of room.people) { // seen from above: shoulders, a head, and the way they look
+    const c = P(p.point), to = lookPoint(p, room, calcs), a = Math.atan2(to[1] - p.point[1], to[0] - p.point[0]), f = [Math.cos(a), Math.sin(a)], r = Math.max(5, 0.23 * k), { color } = PEOPLE[p.type], reach = Math.min(r * 4, Math.hypot(to[0] - p.point[0], to[1] - p.point[1]) * k);
+    if (reach > r) s.line(...c, c[0] + f[0] * reach, c[1] + f[1] * reach, { stroke: color, w: 1.2, dash: [3, 2] });
+    s.poly(Array.from({ length: 20 }, (_, i) => { const t = i * Math.PI / 10, x = 0.5 * r * Math.cos(t), y = r * Math.sin(t); return [c[0] + f[0] * x - f[1] * y, c[1] + f[1] * x + f[0] * y]; }), { fill: color, stroke: WHITE, w: 0.6 });
+    s.circle(c[0] + f[0] * r * 0.12, c[1] + f[1] * r * 0.12, r * 0.45, { fill: isStanding(p) ? WHITE : '#f3d9c4', stroke: color, w: 0.8 });
+    s.text(c[0], c[1] + r + font * 0.8, p.name, { size: font * 0.9, bold: true, halo: true, color });
   }
   for (const z of zones) { // named just inside the top edge, clear of items in the middle
     const top = zoneOutlines(z).map(ring => ring.map(P).reduce((m, p) => [m[0] + p[0] / ring.length, Math.min(m[1], p[1])], [0, Infinity])).reduce((m, p) => (p[1] < m[1] ? p : m));

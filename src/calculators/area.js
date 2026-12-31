@@ -1,7 +1,7 @@
 // Speaker and microphone layouts for a listening area of any shape. Meters. No interface code.
 // An area is { points, flags?, grid, inside, bounds, size }: `points` samples it, edges included, so distances
 // and coverage are measured on the shape itself and not on a rectangle around it. Coverage is judged on `flags`, the
-// points left after a buffer along the edges. Layouts are worked out for all of it.
+// points left after a buffer along the walls. Layouts are worked out for all of it.
 // This is design-intent geometry, not acoustic prediction.
 import { coverageDiameter, maxSpacing, LEVEL_TABLE, DEFAULTS as SPK } from './speakers.js';
 import { DEFAULTS as MIC } from './microphones.js';

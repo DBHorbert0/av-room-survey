@@ -1,6 +1,7 @@
 // The plan workspace: one drawing where areas and equipment are shown, added, selected and moved. Screen code.
 // The list beside it is plan-panel.js. Every finished change goes to the survey at once, so the app's Undo covers it.
-import { setCalc, setPlaced, setShown, addZone, setZone, removeZones, setCeiling, setHidden, addGroup, dropGroup, addItem, removeItem, combineZones, separateZone, CEILING_ITEMS } from '../model/calcs.js';
+import { setCalc, setPlaced, setShown, addZone, setZone, removeZones, setCeiling, setHidden, addGroup, dropGroup, addItem, removeItem, combineZones, separateZone, addPerson, setPerson, removePeople, CEILING_ITEMS } from '../model/calcs.js';
+import { FURNITURE, addFurniture, moveFurniture, dropFurniture, axisFor, aheadOf } from '../model/furniture.js';
 import { baseOf, isCamera, isDisplay, siblings, suffix, nextItem, isHidden, groupOf } from '../model/kinds.js';
 import { isFree, mountOf, FREE, angleOf } from '../model/mounts.js';
 import { ZONE_TYPES, zoneOutlines, zoneBorder, shapeFrom, zoneOutline, zoneDims, zoneSize, inZone, rectBetween } from '../model/zones.js';
@@ -16,6 +17,8 @@ import { toSvg } from '../drawing/render.js';
 import { planPanel } from './plan-panel.js';
 
 export const ITEM = { speakers: 'speaker', arrays: 'ceiling mic', table: 'table mic' };
+/** What can be put down with a tap: the items above, people and furniture. */
+const ADDS = tool => !!ITEM[tool] || tool === 'people' || tool === 'furniture';
 const BADGE = { display: 'D', camera: 'C', vipcam: 'V', prescam: 'P' }, isFar = kind => /^far/.test(kind);
 const FOOT = 48; // room under the plan for the buttons on it
 const GUIDE = '#c2185b', INCH = 0.0254, PICK = '#16181a', ANCHOR = '#00b0f0'; // the first item selected, which Align keeps in place
@@ -26,7 +29,7 @@ export function workspace(ui) {
   const { $, change, quiet, say, survey, store } = ui;
   // tool: select, area, tiles or one of ITEM. open: cards that are open, items: displays and cameras whose section is open. touch: the last press was a finger or Pencil.
   // sel: what is selected, as { kind, i }; for an area kind is 'zone' and i its id. view: the zoom, null to fit the room.
-  const st = { tool: 'select', shape: 'rect', type: 'attendee', snap: true, items: new Set(), spot: 'far', look: 'ahead', touch: matchMedia('(pointer: coarse)').matches, sel: [], open: new Set(), view: null };
+  const st = { tool: 'select', shape: 'rect', type: 'attendee', snap: true, items: new Set(), spot: null, look: 'ahead', who: 'vip', what: 'table', clip: null, touch: matchMedia('(pointer: coarse)').matches, sel: [], open: new Set(), view: null };
   let done = null, live = null, drag = null, pinch = null, guides = [], sketch = null, svg = null, size = null, map = null, space = false;
   const fingers = new Map();
 
@@ -40,7 +43,8 @@ export function workspace(ui) {
   const on = key => shown().includes(key);
   const show = (next, ...keys) => { const have = shown(next), more = keys.filter(k => !have.includes(k)); return more.length ? setShown(next, [...have, ...more]) : next; };
   const spots = kind => (kind === 'table' ? now().all.table?.result?.spots : now().all[kind]?.result?.positions) ?? [];
-  const layerOf = kind => (isCamera(kind) ? 'camera' : isDisplay(kind) ? 'display' : isFar(kind) ? 'far' : kind);
+  const layerOf = kind => (isCamera(kind) ? 'camera' : isDisplay(kind) ? 'display' : isFar(kind) ? 'far' : { zone: 'area', person: 'people', object: 'furniture' }[kind] ?? kind);
+  const personOf = id => now().room.people.find(p => p.id === id), objectOf = id => now().room.objects.find(o => o.id === id);
   // Displays and cameras are fixtures. Those on a wall slide along it, those on the ceiling, a table or a cart go anywhere.
   const fixture = kind => isDisplay(kind) || isCamera(kind), loose = kind => fixture(kind) && isFree(now().survey, kind), onWall = kind => fixture(kind) && !loose(kind), seen = kind => !isHidden(now().survey, kind), kinds = test => Object.keys(now().all).filter(k => test(k) && now().all[k].result), farOf = kind => now().all[`display${suffix(kind)}`]?.result?.far;
   const same = (x, y) => x.kind === y.kind && x.i === y.i, picked = h => st.sel.some(x => same(x, h)), pick = h => ({ kind: h.kind, i: h.i });
@@ -48,6 +52,7 @@ export function workspace(ui) {
   /** Everything that can be moved, apart from areas. at: on the drawing. pos: on the plan. */
   const handles = () => {
     const { all } = now(), out = Object.keys(ITEM).filter(on).flatMap(kind => spots(kind).map((pos, i) => ({ kind, i, pos, at: map.P(pos) })));
+    if (on('people')) for (const p of now().room.people) out.push({ kind: 'person', i: p.id, pos: p.point, at: map.P(p.point) });
     const badge = kind => { const list = siblings(now().survey, baseOf(kind)); return list.length > 1 ? list.indexOf(kind) + 1 : ''; };
     if (on('display')) for (const kind of kinds(isDisplay).filter(seen)) {
       const d = all[kind].result, n = badge(kind), more = { color: colorOf(kind) };
@@ -57,6 +62,10 @@ export function workspace(ui) {
     if (on('camera')) for (const kind of kinds(isCamera).filter(seen)) { const c = all[kind].result, q = map.P(c.center), off = loose(kind) ? 0 : 20; out.push({ kind, pos: c.center, at: [q[0] - c.wall.out[0] * off, q[1] - c.wall.out[1] * off], badge: `${BADGE[baseOf(kind)]}${badge(kind)}`, color: colorOf(kind) }); } // clear of the display's handle
     return out;
   };
+  /** Furniture is picked anywhere on it, the smallest first. A little margin makes a chair easier to hit. */
+  const objectsAt = (p, more = 0) => (on('furniture') ? now().room.objects.filter(o => { const d = [p[0] - o.center[0], p[1] - o.center[1]], [u, v] = o.axis; return Math.abs(d[0] * u + d[1] * v) <= o.width / 2 + more && Math.abs(d[1] * u - d[0] * v) <= o.depth / 2 + more; }).sort((a, b) => a.width * a.depth - b.width * b.depth) : []);
+  const chunk = o => ({ kind: 'object', i: o.id, pos: o.center, at: map.P(o.center) });
+  const cornersOf = o => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([p, q]) => [o.center[0] + (p * o.axis[0] * o.width - q * o.axis[1] * o.depth) / 2, o.center[1] + (p * o.axis[1] * o.width + q * o.axis[0] * o.depth) / 2]);
   /** Corners or rim points of the one selected area, to resize it. */
   const grips = () => {
     const turn = st.sel.length === 1 && fixture(st.sel[0].kind) && exists(st.sel[0]) && (loose(st.sel[0].kind) || isCamera(st.sel[0].kind)) && st.sel[0].kind;
@@ -64,13 +73,15 @@ export function workspace(ui) {
       const { center: c, wall: w, pan = 0 } = now().all[turn].result, a = pan * Math.PI / 180, q = map.P(c);
       return [{ kind: 'turn', of: turn, pos: c, at: [0, 1].map(k => q[k] + 58 * (w.u[k] * Math.sin(a) - w.out[k] * Math.cos(a))) }];
     }
+    const o = st.sel.length === 1 && st.sel[0].kind === 'object' && exists(st.sel[0]) && objectOf(st.sel[0].i);
+    if (o) { const d = aheadOf(o.axis), q = map.P(o.center), far = Math.max(40, o.depth / 2 * map.k + 24); return [{ kind: 'turn', object: o.id, pos: o.center, at: [q[0] + d[0] * far, q[1] + d[1] * far] }]; }
     const z = st.sel.length === 1 && st.sel[0].kind === 'zone' && on('area') && zoneOf(st.sel[0].i);
     if (!z || z.shape === 'free' || z.shape === 'group') return [];
     const pts = z.shape === 'circle' ? [0, 12, 24, 36].map(i => z.outline[i]) : z.points;
     return pts.map((pos, corner) => ({ kind: 'grip', zone: z, corner, pos, at: map.P(pos) }));
   };
   const zonesAt = p => (on('area') ? now().room.zones.filter(z => inZone(p, z)).sort((a, b) => zoneSize(a) - zoneSize(b)) : []);
-  const exists = x => (x.kind === 'zone' ? on('area') && !!zoneOf(x.i) : isFar(x.kind) ? on('display') && on('far') && !!farOf(x.kind) : on(layerOf(x.kind)) && (fixture(x.kind) ? !!now().all[x.kind]?.result && seen(x.kind) : x.i < spots(x.kind).length));
+  const exists = x => (x.kind === 'zone' ? on('area') && !!zoneOf(x.i) : x.kind === 'person' ? on('people') && !!personOf(x.i) : x.kind === 'object' ? on('furniture') && !!objectOf(x.i) : isFar(x.kind) ? on('display') && on('far') && !!farOf(x.kind) : on(layerOf(x.kind)) && (fixture(x.kind) ? !!now().all[x.kind]?.result && seen(x.kind) : x.i < spots(x.kind).length));
 
   /** A group is picked as one: any member brings the others that show. */
   const grown = list => { const out = []; for (const x of list) for (const y of fixture(x.kind) ? (groupOf(now().survey, x.kind)?.kinds ?? [x.kind]).map(kind => ({ kind, i: undefined })) : [x]) if ((same(x, y) || exists(y)) && !out.some(z => same(z, y))) out.push(y); return out; };
@@ -84,6 +95,7 @@ export function workspace(ui) {
     const list = handles(), lone = st.sel.length === 1 && list.find(picked);
     const ring = x => (st.sel.length > 1 && same(x, st.sel[0]) ? ANCHOR : PICK);
     for (const x of st.sel) if (x.kind === 'zone' && on('area')) { const z = zoneOf(x.i), pen = { stroke: ring(x), w: ring(x) === ANCHOR ? 4 : 2, fill: null }; if (z.shape === 'group') for (const [p, q] of zoneBorder(z)) s.line(...map.P(p), ...map.P(q), pen); else s.poly(z.outline.map(map.P), pen); }
+    for (const x of st.sel) if (x.kind === 'object' && objectOf(x.i)) s.poly(cornersOf(objectOf(x.i)).map(map.P), { stroke: ring(x), w: ring(x) === ANCHOR ? 4 : 2, fill: null });
     if (sketch) {
       const t = ZONE_TYPES[st.type], line = (sketch.outline ?? []).map(map.P);
       if (line.length > 1) s.poly(line, { fill: t.fill, stroke: t.color, w: 2 });
@@ -113,10 +125,12 @@ export function workspace(ui) {
     const n = st.sel.length, lone = n === 1 ? st.sel[0] : null;
     if (st.tool === 'area') return { rect: 'Drag from corner to corner.', square: 'Drag from corner to corner.', center: 'Drag from the center out.', across: 'Drag from one side to the other.', free: 'Draw one loop with a finger, Pencil or mouse.' }[st.shape];
     if (st.tool === 'tiles') return 'Drag the plan to line the grid up with the real ceiling.';
+    if (st.tool === 'people') return `Tap the plan to place ${st.who === 'attendee' ? 'an attendee' : `a ${st.who === 'vip' ? 'VIP' : 'presenter'}`}.`;
+    if (st.tool === 'furniture') return `Tap the plan to place a ${FURNITURE[st.what].name.toLowerCase()}.`;
     if (ITEM[st.tool]) return `Tap the plan to add a ${ITEM[st.tool]}. Each lands ${now().room.ceiling && CEILING_ITEMS.includes(st.tool) && st.snap ? 'in the middle of a tile' : 'where you tap'}.`;
     if (n > 1) return `${n} selected. Drag to move them together. Align lines up with the light blue one, picked first.`;
     if (lone?.kind === 'zone') return !grips().length ? 'Drag inside the area to move it.' : 'Drag inside the area to move it, or a square to resize it.';
-    if (lone && loose(lone.kind)) return 'Drag it to move it, or the round handle to turn it.';
+    if (lone && (lone.kind === 'object' || loose(lone.kind))) return 'Drag it to move it, or the round handle to turn it.';
     if (lone && isCamera(lone.kind)) return 'Drag it along the walls, or the round handle to aim it.';
     if (!shown().length) return 'Everything is hidden. Show or add items from the list.';
     return st.touch ? 'Tap items to select several, drag to move, or drag a box.' : 'Click to select, drag to move, or drag a box around several.';
@@ -176,7 +190,7 @@ export function workspace(ui) {
     new ResizeObserver(() => { if (active() && size && Math.round($('w-canvas').clientWidth) !== size.w) { measure(); paint(); } }).observe($('w-canvas'));
   }
   const active = () => document.body.dataset.view === 'calcs';
-  const refresh = () => { paint(); bar(); panel.draw(); };
+  const refresh = () => { paint(); bar(); panel.draw(); panel.focus(); };
   /** Called by the app after every change to the survey, and when this view opens. */
   function draw() {
     if (!active()) return;
@@ -205,17 +219,25 @@ export function workspace(ui) {
 
   // ---- Moving ----
   const tolerance = () => Math.min(0.15, 12 / map.k);
-  const tables = room => room.objects.filter(o => o.kind === 'table').map(o => o.center);
+  const tables = (room, not = []) => room.objects.filter(o => o.kind === 'table' && !not.some(x => x.i === o.id)).map(o => o.center);
   const still = moving => handles().filter(h => !isFar(h.kind) && !isCamera(h.kind) && !moving.some(x => same(x, h))).map(h => h.pos);
   const gridded = kind => st.snap && !!now().room.ceiling && CEILING_ITEMS.includes(kind);
   /** Ceiling items on the plan that stay where they are. */
   const fixed = moving => CEILING_ITEMS.filter(on).flatMap(kind => spots(kind).filter((_, i) => !moving.some(x => same(x, { kind, i }))));
   /** Where an item lands: a tile's middle for ceiling items when there is a grid, else lined up with what is near. */
-  const land = (p, kind, items, taken) => {
+  const land = (p, kind, items, taken, not = []) => {
     const { room } = now(), walls = room.walls;
     if (!st.snap) return { p, guides: distances(p, walls) };
     if (gridded(kind)) { const q = tileSpot(room, p, c => apart(room, c, taken)); return { p: q, guides: distances(q, walls) }; }
-    return snapPoint(p, { walls, items, marks: tables(room), tolerance: tolerance() });
+    return snapPoint(p, { walls, items, marks: [...tables(room, not), ...(kind === 'person' ? room.objects.filter(o => o.kind === 'chair').map(o => o.center) : [])], tolerance: tolerance() });
+  };
+  /** With Snap on, furniture close to a wall or partly in it stands right against it. */
+  const flush = (p, { axis: [u, v], width, depth }, reach = tolerance()) => {
+    if (st.snap) for (const w of now().room.walls) {
+      const d = -((p[0] - w.a[0]) * w.out[0] + (p[1] - w.a[1]) * w.out[1]), t = (p[0] - w.a[0]) * w.u[0] + (p[1] - w.a[1]) * w.u[1], half = Math.abs(u * w.out[0] + v * w.out[1]) * width / 2 + Math.abs(-v * w.out[0] + u * w.out[1]) * depth / 2;
+      if (t > 0 && t < w.length && d > 0 && d - half < reach) p = [0, 1].map(k => p[k] - w.out[k] * (half - d));
+    }
+    return p;
   };
   const spotOn = (w, p) => Math.max(0, Math.min(w.length, (p[0] - w.a[0]) * w.u[0] + (p[1] - w.a[1]) * w.u[1]));
   /** Remembers where everything was, so each move is worked out from the start of the drag. */
@@ -225,7 +247,7 @@ export function workspace(ui) {
     if (hit?.kind === 'camera' && screens.length && rides && follows(hit)) { const k = all.camera.result.holds ?? 'display'; hit = { kind: k, pos: all[k].result.center, at: hit.at }; } // on a cart with its display, the display is what moves
     const moving = st.sel.filter(x => !(follows(x) && hit?.kind !== 'camera')); // this camera already follows the display
     const walls = Object.fromEntries(moving.filter(x => onWall(x.kind)).map(x => { const r = all[x.kind].result; return [x.kind, { w: r.wall, t: spotOn(r.wall, r.center), half: isDisplay(x.kind) ? r.chosen.width / 2 : 0 }]; }));
-    return { base, room, hit, start: hit && plan(hit.at), moving, walls, stands: Object.fromEntries(moving.filter(x => loose(x.kind)).map(x => [x.kind, all[x.kind].result.center])), items: still(moving), taken: fixed(moving), lists: Object.fromEntries(Object.keys(ITEM).map(k => [k, spots(k)])), fars: Object.fromEntries(moving.filter(x => isFar(x.kind)).map(x => [x.kind, farOf(x.kind)])), zones: moving.filter(x => x.kind === 'zone').map(x => zoneOf(x.i)) };
+    return { base, room, hit, start: hit && plan(hit.at), moving, walls, stands: Object.fromEntries(moving.filter(x => loose(x.kind)).map(x => [x.kind, all[x.kind].result.center])), items: still(moving), taken: fixed(moving), lists: Object.fromEntries(Object.keys(ITEM).map(k => [k, spots(k)])), fars: Object.fromEntries(moving.filter(x => isFar(x.kind)).map(x => [x.kind, farOf(x.kind)])), zones: moving.filter(x => x.kind === 'zone').map(x => zoneOf(x.i)), people: moving.filter(x => x.kind === 'person').map(x => personOf(x.i)), objects: moving.filter(x => x.kind === 'object').map(x => objectOf(x.i)) };
   };
   /** Moves something on a wall. The other displays stay where they are, even those nobody has placed yet. */
   const slide = (next, kind, w, t) => {
@@ -251,6 +273,8 @@ export function workspace(ui) {
     next = put(next, g, to);
     for (const [kind, p] of Object.entries(g.fars)) next = setPlaced(next, room, kind, [shift(p)]);
     for (const [kind, p] of Object.entries(g.stands)) next = setPlaced(next, room, kind, [shift(p)]);
+    for (const p of g.people) next = setPerson(next, room, p.id, { point: shift(p.point) });
+    for (const o of g.objects) next = moveFurniture(next, room, o.id, { center: shift(o.center) });
     for (const z of g.zones) next = setZone(next, room, z.id, { points: z.points.map(shift) });
     for (const [kind, { w, t }] of Object.entries(g.walls)) if (kind !== except) next = slide(next, kind, w, t + by[0] * w.u[0] + by[1] * w.u[1]);
     return next;
@@ -259,7 +283,8 @@ export function workspace(ui) {
     const { hit, moving, room } = g;
     if (!onWall(hit.kind)) {
       p = [0, 1].map(k => hit.pos[k] + p[k] - g.start[k]);
-      const r = hit.kind !== 'zone' ? land(p, hit.kind, g.items, g.taken) : st.snap && hit.shape !== 'free' ? (hit.shape === 'circle' ? snapPoint(p, { walls: room.walls, items: [], marks: tables(room), tolerance: tolerance() }) : { p: snapCorner(p, { walls: room.walls, tolerance: tolerance() }), guides: [] }) : { p, guides: [] };
+      const r = hit.kind !== 'zone' ? land(p, hit.kind, g.items, g.taken, moving) : st.snap && hit.shape !== 'free' ? (hit.shape === 'circle' ? snapPoint(p, { walls: room.walls, items: [], marks: tables(room), tolerance: tolerance() }) : { p: snapCorner(p, { walls: room.walls, tolerance: tolerance() }), guides: [] }) : { p, guides: [] };
+      if (hit.kind === 'object') r.p = flush(r.p, objectOf(hit.i) ?? hit);
       guides = r.guides;
       return preview(shifted(g, [r.p[0] - hit.pos[0], r.p[1] - hit.pos[1]]));
     }
@@ -276,8 +301,10 @@ export function workspace(ui) {
   }
   /** Turns a free display or camera to face p, in steps of 15 degrees with Snap on. A camera on a wall is aimed in steps of 10. */
   function turnTo(g, p) {
-    const { of: kind, pos } = g.grip, d = [p[0] - pos[0], p[1] - pos[1]], { wall: w } = now().all[kind].result;
+    const { of: kind, pos, object } = g.grip, d = [p[0] - pos[0], p[1] - pos[1]];
     if (Math.hypot(...d) < 0.05) return;
+    if (object) { const f = planFrame(g.room.walls), q = f.to(d), o = f.to([0, 0]), a = Math.atan2(q[1] - o[1], q[0] - o[0]), step = Math.PI / 12, b = st.snap ? Math.round(a / step) * step : a, e = f.from([Math.cos(b), Math.sin(b)]), z = f.from([0, 0]); return preview(moveFurniture(g.base, g.room, object, { axis: axisFor([e[0] - z[0], e[1] - z[1]]) })); }
+    const { wall: w } = now().all[kind].result;
     if (loose(kind)) { const a = angleOf(d), step = st.snap ? 15 : 1; return preview(setCalc(g.base, kind, { facing: Math.round(a / step) * step % 360 })); }
     const pan = Math.atan2(d[0] * w.u[0] + d[1] * w.u[1], -(d[0] * w.out[0] + d[1] * w.out[1])) * 180 / Math.PI;
     preview(setCalc(g.base, kind, { pan: Math.max(-60, Math.min(60, Math.round(pan / 10) * 10)) }));
@@ -306,6 +333,7 @@ export function workspace(ui) {
   /** The outline of an item on the drawing, for the selection box. */
   function shapeOf(h) {
     if (isDisplay(h.kind)) { const r = now().all[h.kind].result, u = r.wall.u, w = r.chosen.width / 2; return [-w, w].map(t => map.P([r.center[0] + u[0] * t, r.center[1] + u[1] * t])); }
+    if (h.kind === 'object') return cornersOf(objectOf(h.i)).map(map.P);
     const m = { speakers: 3.2, arrays: 4.5, table: 2.6 }[h.kind] ?? 10;
     return [[-m, -m], [m, -m], [m, m], [-m, m]].map(d => [h.at[0] + d[0], h.at[1] + d[1]]);
   }
@@ -340,11 +368,12 @@ export function workspace(ui) {
       drag.touch = st.touch = e.pointerType !== 'mouse'; drag.add = drag.mods || drag.touch;
       guides = [];
       if (e.button === 1 || space) { drag.pan = true; return; }
-      if (st.tool !== 'select' && !ITEM[st.tool]) return; // drawing an area or moving the grid
+      if (st.tool !== 'select' && !ADDS(st.tool)) return; // drawing an area or moving the grid
       const near = list => list.map(h => ({ h, d: Math.hypot(h.at[0] - q[0], h.at[1] - q[1]) })).filter(x => x.d < 24).sort((x, y) => x.d - y.d)[0];
       const grip = drag.mods ? null : near(grips()), item = near(handles());
       if (grip && (!item || grip.d <= item.d)) { drag.grip = grip.h; return; }
       drag.hit = item?.h;
+      if (!drag.hit && st.tool === 'select') { const o = objectsAt(plan(q), 6 / map.k)[0]; if (o) drag.hit = chunk(o); }
       if (!drag.hit && st.tool === 'select') { // an area moves once it is selected, so a box can still be drawn across it
         const z = zonesAt(plan(q)), own = z.find(x => picked({ kind: 'zone', i: x.id }));
         if (own) drag.hit = { kind: 'zone', i: own.id, shape: own.shape === 'group' ? 'free' : own.shape, pos: own.points[0], at: map.P(own.points[0]) };
@@ -353,7 +382,7 @@ export function workspace(ui) {
       if (!drag.hit) return;
       drag.was = picked(drag.hit);
       drag.off = [drag.hit.at[0] - q[0], drag.hit.at[1] - q[1]];
-      if (!drag.was) { st.sel = grown(drag.add ? [...st.sel, pick(drag.hit)] : [pick(drag.hit)]); if (ITEM[st.tool]) st.sel = [pick(drag.hit)]; paint(); }
+      if (!drag.was) { st.sel = grown(drag.add ? [...st.sel, pick(drag.hit)] : [pick(drag.hit)]); if (ADDS(st.tool)) st.sel = [pick(drag.hit)]; paint(); }
     };
     const follow = (d, q, e) => {
       if (d.pan) { st.view = { k: map.k, c: [d.c[0] - (q[0] - d.from[0]) / map.k, d.c[1] - (q[1] - d.from[1]) / map.k] }; return; }
@@ -362,8 +391,9 @@ export function workspace(ui) {
       if (d.grip) return (d.grip.kind === 'turn' ? turnTo : resizeTo)(d.grab, plan(q));
       if (d.hit) moveTo(d.grab, plan([q[0] + d.off[0], q[1] + d.off[1]]));
     };
+    svg.onpointerleave = () => { st.over = null; };
     svg.onpointermove = e => {
-      const q = at(e);
+      const q = at(e); if (e.pointerType === 'mouse' && size) st.over = plan(q); // Ctrl+V pastes here
       if (fingers.has(e.pointerId)) fingers.set(e.pointerId, q);
       if (pinch) { if (fingers.size === 2) later(() => { const t = two(); zoom(t.gap / pinch.gap, pinch.mid, t.mid); pinch = t; }); return; }
       if (!drag || e.pointerId !== drag.id) return;
@@ -398,14 +428,14 @@ export function workspace(ui) {
         return change(next);
       }
       if (d.box) {
-        const got = [...handles().filter(h => boxTakes(d.from, q, shapeOf(h))).map(pick), ...(on('area') ? now().room.zones.filter(z => { const parts = zoneOutlines(z).map(o => boxTakes(d.from, q, o.map(map.P))); return q[0] >= d.from[0] ? parts.every(Boolean) : parts.some(Boolean); }).map(z => ({ kind: 'zone', i: z.id })) : [])];
+        const got = [...handles().concat(on('furniture') ? now().room.objects.map(chunk) : []).filter(h => boxTakes(d.from, q, shapeOf(h))).map(pick), ...(on('area') ? now().room.zones.filter(z => { const parts = zoneOutlines(z).map(o => boxTakes(d.from, q, o.map(map.P))); return q[0] >= d.from[0] ? parts.every(Boolean) : parts.some(Boolean); }).map(z => ({ kind: 'zone', i: z.id })) : [])];
         st.sel = grown(d.add ? [...d.before, ...got] : got);
         return refresh();
       }
       if (d.moved) return settle();
       if (d.hit) { // a plain click keeps only this one; with Ctrl, Cmd or Shift it goes in or out
         if (d.add) { if (d.was) st.sel = without1(st.sel, d.hit); } else st.sel = grown([pick(d.hit)]);
-      } else if (ITEM[st.tool]) return add(st.tool, plan(q));
+      } else if (ADDS(st.tool)) return add(st.tool, plan(q));
       else if (d.area) { const z = { kind: 'zone', i: d.area.id }; st.sel = d.add ? [...st.sel, z] : [z]; }
       else if (!d.grip && !d.mods) st.sel = [];
       refresh();
@@ -414,13 +444,24 @@ export function workspace(ui) {
   }
   /** While a kind is hidden its automatic layout was never seen, so the first item placed starts a layout of its own. */
   function add(kind, p) {
+    if (kind === 'people') {
+      const next = addPerson(show(survey(), 'people'), now().room, { type: st.who, point: land(p, 'person', still([]), []).p });
+      st.sel = [{ kind: 'person', i: next.calcs.people.at(-1).id }]; return change(next);
+    }
+    if (kind === 'furniture') {
+      const { room } = now(), q = land(p, 'object', still([]), []).p, w = nearestWall(room, q), t = tables(room).sort((a, b) => Math.hypot(a[0] - q[0], a[1] - q[1]) - Math.hypot(b[0] - q[0], b[1] - q[1]))[0];
+      // It starts square to the nearest wall with its back to it. A chair starts out facing the nearest table, to the nearest quarter turn.
+      const f = [w.w.out.map(x => -x), w.w.u, w.w.out, w.w.u.map(x => -x)], d = st.what === 'chair' && t ? [t[0] - q[0], t[1] - q[1]] : null, ahead = d ? f.reduce((m, x) => (x[0] * d[0] + x[1] * d[1] > m[0] * d[0] + m[1] * d[1] ? x : m)) : f[0];
+      const { survey: next, ids } = addFurniture(show(survey(), 'furniture'), room, [{ kind: st.what, center: flush(q, { axis: axisFor(ahead), width: FURNITURE[st.what].size[0], depth: FURNITURE[st.what].size[1] }), axis: axisFor(ahead) }]);
+      st.sel = [{ kind: 'object', i: ids[0] }]; return change(next);
+    }
     const { room } = now(), have = on(kind) || room.placed[kind] ? spots(kind) : [], r = land(p, kind, [...still([]), ...(on(kind) ? [] : have)], [...fixed([]), ...(on(kind) ? [] : have)]);
     st.sel = [{ kind, i: have.length }];
     change(show(setPlaced(survey(), room, kind, [...have, r.p]), kind));
   }
 
   // ---- Actions for the panel and the keyboard ----
-  const removable = () => st.sel.filter(x => ITEM[x.kind] || x.kind === 'zone' || (fixture(x.kind) && canRemove(x.kind)));
+  const removable = () => st.sel.filter(x => ITEM[x.kind] || ['zone', 'person', 'object'].includes(x.kind) || (fixture(x.kind) && canRemove(x.kind)));
   const canRemove = kind => ['vipcam', 'prescam'].includes(baseOf(kind)) || siblings(survey(), baseOf(kind)).length > 1;
   function remove() {
     const gone = removable(), { room } = now();
@@ -430,6 +471,9 @@ export function workspace(ui) {
     next = without(next, gone.filter(x => fixture(x.kind)).map(x => x.kind));
     const zones = gone.filter(x => x.kind === 'zone').map(x => x.i);
     if (zones.length) next = removeZones(next, zones);
+    const of = kind => gone.filter(x => x.kind === kind).map(x => x.i);
+    if (of('person').length) next = removePeople(next, of('person'));
+    if (of('object').length) next = dropFurniture(next, of('object'));
     st.sel = [];
     change(next, `${gone.length === 1 ? 'Removed' : `${gone.length} removed`}. Undo brings ${gone.length === 1 ? 'it' : 'them'} back.`);
   }
@@ -461,8 +505,8 @@ export function workspace(ui) {
     change(next);
   }
   const middle = pts => [0, 1].map(k => (Math.min(...pts.map(p => p[k])) + Math.max(...pts.map(p => p[k]))) / 2);
-  const movable = () => st.sel.filter(x => ITEM[x.kind] || x.kind === 'zone' || loose(x.kind));
-  const placed = x => (x.kind === 'zone' ? middle(zoneOf(x.i).outline) : ITEM[x.kind] ? spots(x.kind)[x.i] : isFar(x.kind) ? farOf(x.kind) : now().all[x.kind].result.center);
+  const movable = () => st.sel.filter(x => ITEM[x.kind] || ['zone', 'person', 'object'].includes(x.kind) || loose(x.kind));
+  const placed = x => (x.kind === 'zone' ? middle(zoneOf(x.i).outline) : x.kind === 'person' ? personOf(x.i).point : x.kind === 'object' ? objectOf(x.i).center : ITEM[x.kind] ? spots(x.kind)[x.i] : isFar(x.kind) ? farOf(x.kind) : now().all[x.kind].result.center);
   /** What Align would move: everything but the first item picked, which it lines up with. */
   const followers = () => movable().filter(x => !same(x, st.sel[0]));
   /** how: vertical, horizontal or space. Areas go by their middle. Items on walls keep their place, but others can line up with them. */
@@ -472,9 +516,62 @@ export function workspace(ui) {
     if (!to) return say(space ? 'These are one or two to a line, so there is nothing to space out.' : `Two of these would land on top of each other. Try align ${how === 'vertical' ? 'horizontal' : 'vertical'}.`);
     if (!space && CEILING_ITEMS.includes(first.kind)) g.taken = [...g.taken, anchor];
     let next = put(survey(), g, items.flatMap((x, n) => (ITEM[x.kind] ? [[x.kind, x.i, to[n]]] : [])));
+    items.forEach((x, n) => { if (x.kind === 'person') next = setPerson(next, g.room, x.i, { point: to[n] }); else if (x.kind === 'object') next = moveFurniture(next, g.room, x.i, { center: to[n] }); });
     items.forEach((x, n) => { if (loose(x.kind)) next = setPlaced(next, g.room, x.kind, [to[n]]); });
     items.forEach((x, n) => { if (x.kind === 'zone') { const z = zoneOf(x.i); next = setZone(next, g.room, z.id, { points: z.points.map(p => [p[0] + to[n][0] - from[n][0], p[1] + to[n][1] - from[n][1]]) }); } });
     change(next, items.some(x => gridded(x.kind)) ? 'Done, to the nearest ceiling tiles.' : undefined);
+  }
+  // ---- Copy and paste ----
+  const copyable = () => st.sel.filter(x => !isFar(x.kind));
+  /** Keeps what is selected as it is now. Points are kept as they are on the plan. */
+  function copy() {
+    const s = survey(), { all, room } = now();
+    const list = copyable().map(x => {
+      if (x.kind === 'zone') { const { id, outline, tag, name, ...z } = zoneOf(x.i); return { x, pos: middle(outline), z }; }
+      if (x.kind === 'person') { const { type, look, standing, point } = personOf(x.i); return { x, pos: point, person: { type, look, standing } }; }
+      if (x.kind === 'object') { const o = objectOf(x.i); return { x, pos: o.center, object: { kind: o.kind, label: o.label, axis: o.axis, size: [o.width, o.depth, o.height], bottom: o.bottom } }; }
+      if (ITEM[x.kind]) return { x, pos: spots(x.kind)[x.i] };
+      const { result: r } = all[x.kind], own = { ...s.calcs?.[x.kind] };
+      for (const k of ['wallId', 'along', 'farthest']) delete own[k];
+      return { x, pos: r.center, own: loose(x.kind) ? { ...own, facing: angleOf(r.wall.out.map(v => -v)) } : own, half: isDisplay(x.kind) ? r.chosen.width / 2 : 0.15 };
+    });
+    st.clip = { list, times: 0, step: planFrame(room.walls) }; refresh();
+    say(`${list.length === 1 ? 'Copied' : `${list.length} copied`}. Paste adds ${list.length === 1 ? 'it' : 'them'} to the plan.`);
+  }
+  /** Adds what was copied: with its middle at a point, or a step to the lower right of where it was. */
+  function paste(at = null) {
+    const { list } = st.clip, { room, all } = now(), from = middle(list.map(c => c.pos)), f = planFrame(room.walls), n = at ? 0 : ++st.clip.times, o = f.from([0, 0]), d = f.from([0.6 * n, 0.6 * n]);
+    const by = at ? [at[0] - from[0], at[1] - from[1]] : [d[0] - o[0], d[1] - o[1]], go = p => [p[0] + by[0], p[1] + by[1]], sel = [];
+    let next = survey(), full = false; const ids = {};
+    for (const kind of Object.keys(ITEM)) {
+      const mine = list.filter(c => c.x.kind === kind); if (!mine.length) continue;
+      const have = spots(kind), want = mine.map(c => go(c.pos)), to = gridded(kind) ? landAll(room, want, [...fixed([])]) : want;
+      next = setPlaced(next, room, kind, [...have, ...to]); to.forEach((_, i) => sel.push({ kind, i: have.length + i }));
+    }
+    for (const c of list) {
+      const { kind } = c.x;
+      if (c.z) { next = addZone(next, room, { ...c.z, points: c.z.points.map(go) }); sel.push({ kind: 'zone', i: next.calcs.zones.at(-1).id }); }
+      else if (c.person) { next = addPerson(next, room, { type: c.person.type, point: go(c.pos) }); const id = next.calcs.people.at(-1).id; ids[c.x.i] = id; sel.push({ kind: 'person', i: id }); }
+      else if (c.object) { const r = addFurniture(next, room, [{ ...c.object, center: go(c.pos) }]); next = r.survey; sel.push({ kind: 'object', i: r.ids[0] }); }
+      else if (!ITEM[kind]) {
+        const more = nextItem(next, baseOf(kind)); if (!more) { full = true; continue; }
+        ids[kind] = more;
+        if (FREE.includes(c.own.mount)) next = setPlaced(addItem(next, more, c.own), room, more, [go(c.pos)]);
+        else { // beside the last one on the same wall when there is no point to go to
+          const w = nearestWall(room, at ? go(c.pos) : c.pos), base = spotOn(w.w, c.pos), taken = kinds(k => (isDisplay(kind) ? isDisplay(k) : isCamera(k)) && !loose(k)).filter(k => all[k].result.wall.id === w.w.id).map(k => ({ t: spotOn(w.w, all[k].result.center), half: isDisplay(k) ? all[k].result.chosen.width / 2 : 0.15 })).concat(sel.filter(x => x.t != null && x.w === w.w.id));
+          const free = t => t >= c.half - 0.01 && t <= w.w.length - c.half + 0.01 && taken.every(q => Math.abs(q.t - t) >= q.half + c.half - 0.005), spotsNear = taken.flatMap(q => [1, -1].map(e => q.t + e * (q.half + c.half + (isDisplay(kind) ? gapOf(next) : 0)))).filter(free).sort((p, q) => Math.abs(p - base) - Math.abs(q - base) || q - p);
+          const t = at ? w.t : spotsNear[0] ?? Math.min(w.w.length, base + 0.3);
+          if (isDisplay(kind)) for (const k of kinds(isDisplay)) if (!loose(k) && next.calcs?.[k]?.along == null) next = setCalc(next, k, placeOf(k));
+          next = addItem(next, more, { ...c.own, wallId: w.w.id, along: t }); sel.push({ kind: more, i: undefined, t, half: c.half, w: w.w.id }); continue;
+        }
+        sel.push({ kind: more, i: undefined });
+      }
+    }
+    // Copies made together look at each other, as the ones they came from do.
+    for (const c of list) if (c.person?.look || c.person?.standing != null) next = setPerson(next, room, ids[c.x.i], { look: ids[c.person.look] ?? c.person.look, standing: c.person.standing });
+    for (const x of sel) if (fixture(x.kind)) st.items.add(x.kind);
+    st.sel = sel.map(({ kind, i }) => ({ kind, i })); st.tool = 'select';
+    change(show(next, ...new Set(sel.map(x => layerOf(x.kind)))), full ? 'Some were left out. That is as many as the app can hold.' : undefined);
   }
   // ---- Displays and cameras: where they are held, rows, groups, and what shows ----
   function setMount(kind, mount) {
@@ -525,7 +622,7 @@ export function workspace(ui) {
   }
   const flip = key => quiet(setHidden(survey(), [key], !isHidden(survey(), key)));
 
-  const everything = () => [...handles().map(pick), ...(on('area') ? now().room.zones.map(z => ({ kind: 'zone', i: z.id })) : [])];
+  const everything = () => [...handles().map(pick), ...(on('furniture') ? now().room.objects.map(o => ({ kind: 'object', i: o.id })) : []), ...(on('area') ? now().room.zones.map(z => ({ kind: 'zone', i: z.id })) : [])];
   const typing = e => $('dialog').open || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
   document.addEventListener('keyup', e => { if (e.key === ' ') space = false; });
   document.addEventListener('keydown', e => {
@@ -533,6 +630,7 @@ export function workspace(ui) {
     const ctrl = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), arrow = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
     if (ctrl && key === 'z' && !e.shiftKey) $('w-undo').click();
     else if (ctrl && key === 'a') select(everything());
+    else if (ctrl && key === 'c' && copyable().length) copy(); else if (ctrl && key === 'x' && copyable().length) { copy(); remove(); } else if (ctrl && key === 'v' && st.clip) paste(st.over);
     else if (key === 'escape') { if (st.tool !== 'select') setTool('select'); else select([]); } else if (key === 'delete' || key === 'backspace') { if (!removable().length) return; remove(); } else if (arrow && st.sel.length && !ctrl) {
       const f = planFrame(now().room.walls), by = (e.shiftKey ? 6 : 1) * INCH;
       change(shifted(grab(null), f.from(arrow.map(x => x * by)), undefined, null, arrow));
@@ -541,6 +639,6 @@ export function workspace(ui) {
     e.preventDefault();
   });
 
-  const panel = planPanel(ui, { st, now, on, shown, select, setTool, refresh, remove, removable, movable, followers, arrange, addMore, drop, canRemove, setMount, row, setGap, picks, groupable, group, ungroup, eye, flip, loose, alike, combine, separate, centerInTiles, spots, zoneOf, show, quiet, setShown: keys => quiet(setShown(survey(), keys)) });
+  const panel = planPanel(ui, { st, now, on, shown, select, setTool, refresh, remove, removable, movable, followers, arrange, addMore, drop, canRemove, setMount, row, setGap, copy, paste, copyable, layerOf, personOf, objectOf, look: (id, look) => change(setPerson(survey(), now().room, id, { look })), picks, groupable, group, ungroup, eye, flip, loose, alike, combine, separate, centerInTiles, spots, zoneOf, show, quiet, setShown: keys => quiet(setShown(survey(), keys)) });
   return { draw };
 }

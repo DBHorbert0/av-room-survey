@@ -5,7 +5,8 @@ import { baseOf, siblings, itemName, contentOf } from '../model/kinds.js';
 import { formatFtIn } from '../model/units.js';
 import { mountOf, isFree, stand, angleOf } from '../model/mounts.js';
 import { insideWalls, sub, len } from '../model/geometry.js';
-import { inZone, loopEdges, zoneBorder } from '../model/zones.js';
+import { inZone, loopEdges } from '../model/zones.js';
+import { spotZone, audience } from '../model/people.js';
 import { tileSpot, apart } from '../model/ceiling.js';
 import { sizeDisplay, imageFromDiagonal, checkSeats, heightPerDistance, METHODS } from './display.js';
 import { viewArea } from './camera.js';
@@ -69,15 +70,15 @@ export function areaOf(room, whole = false, use = 'listen') {
   return had[`${whole} ${use}`] ??= findArea(room, whole, use);
 }
 const areas = new WeakMap();
-/** How close to its own edge a gap in coverage is let go. VIP areas start without. */
+/** How close to a wall a gap in coverage is let go, for one area. VIP areas start without. */
 export const bufferOf = (room, zone) => zone.buffer ?? (zone.type === 'vip' ? 0 : room.buffer);
 /**
- * The points that count when coverage is judged: all but those near the edge of an area, or near a wall.
- * Everything that sets a size or a distance uses every point. An area that is nothing but edge keeps them all.
+ * The points that count when coverage is judged: all but those near a wall.
+ * Everything that sets a size or a distance uses every point. An area that is nothing but such a strip keeps them all.
  */
 function judged(room, points, zones, whole) {
   const walls = room.closed ? room.edges : room.walls, clear = (list, r) => p => !list.some(e => away(p, e).d < r - 1e-6);
-  const tests = zones.map(z => { const r = bufferOf(room, z), ok = r ? clear([...walls, ...zoneBorder(z).map(([a, b]) => ({ a, b }))], r) : () => true, own = points.filter(p => inZone(p, z)); return { z, ok: own.some(ok) ? ok : () => true }; });
+  const tests = zones.map(z => { const r = bufferOf(room, z), ok = r ? clear(walls, r) : () => true, own = points.filter(p => inZone(p, z)); return { z, ok: own.some(ok) ? ok : () => true }; });
   const rest = whole && room.buffer ? clear(walls, room.buffer) : () => whole, kept = points.filter(p => rest(p) || tests.some(t => inZone(p, t.z) && t.ok(p)));
   return kept.length ? kept : points;
 }
@@ -86,7 +87,9 @@ const away = (p, { a, b }) => {
   return { d: Math.hypot(p[0] - at[0], p[1] - at[1]), at };
 };
 function findArea(room, whole, use) {
-  const b = room.bounds, boxed = !room.closed, zones = type => room.zones.filter(z => z.type === type);
+  const b = room.bounds, boxed = !room.closed, areasOf = type => room.zones.filter(z => z.type === type);
+  // A VIP or presenter placed on the plan counts like a small area, unless one was drawn around them.
+  const zones = type => { const list = areasOf(type); return [...list, ...room.people.filter(p => p.type === type && ['vip', 'presenter'].includes(type) && !list.some(z => inZone(p.point, z))).map(spotZone)]; };
   const inRoom = p => (boxed ? p[0] >= b.minX && p[0] <= b.maxX && p[1] >= b.minZ && p[1] <= b.maxZ : insideWalls(p, room.edges));
   const out = zones('exclude'), seated = whole ? [] : zones('attendee'), drawn = seated.length > 0, vip = zones('vip'), presenter = zones('presenter');
   const counted = [...(drawn ? [...seated, ...vip] : []), ...(use === 'talk' ? presenter : [])], notSeats = p => !drawn && use !== 'talk' && presenter.some(z => inZone(p, z)) && !vip.some(z => inZone(p, z));
@@ -226,10 +229,10 @@ function aimedCamera(kind) {
   return (survey, room, v, fill, out, id) => {
     const vip = kind === 'vipcam', every = vip ? out.area.vips : out.area.presenters, team = siblings(survey, kind), turn0 = team.indexOf(id);
     // Several cameras share several areas out in order, until someone picks. With one area they all aim at it.
-    const mine = every.filter(z => z.zone.id === v.aim), shared = team.length > 1 && every.length > 1 && v.aim !== 'all' ? every.filter((_, i) => (every.length >= team.length ? i % team.length === turn0 : i === turn0 % every.length)) : every;
+    const person = room.people.find(p => p.id === v.aim), mine = person && !every.some(z => z.zone.id === v.aim) ? [{ zone: spotZone(person), points: [person.point], flags: [person.point] }] : every.filter(z => z.zone.id === v.aim), shared = team.length > 1 && every.length > 1 && v.aim !== 'all' ? every.filter((_, i) => (every.length >= team.length ? i % team.length === turn0 : i === turn0 % every.length)) : every;
     const targets = mine.length ? mine : shared;
-    const out0 = out.area; out.area = null; // its own areas, not the seating
-    if (!targets.length) throw new RangeError(`Draw a ${vip ? 'VIP' : 'presenter'} area for this camera to aim at`);
+    out.area = null; // its own areas, not the seating
+    if (!targets.length) throw new RangeError(`Place a ${vip ? 'VIP' : 'presenter'} or draw a ${vip ? 'VIP' : 'presenter'} area for this camera to aim at`);
     const pts = targets.flatMap(z => z.points), rim = targets.flatMap(z => z.zone.outline), mid = middle(pts), given = room.walls.find(w => w.id === v.wallId);
     const main = runCalc(survey, room, 'camera'), m = main.result?.wall.mount ? null : main.result, free = isFree(survey, id);
     let wall = given ?? m?.wall, at = wall && wall.length / 2, why = 'middle of the wall';
@@ -272,7 +275,7 @@ function aimedCamera(kind) {
       if (x.how === 'soft') warnings.push(`${vip || x.shot === 'full' ? 'Fails: a' : 'A'} ${name} at the far side needs ${x.zoom.toFixed(1)}x zoom. This camera reaches it up to ${formatFtIn(x.reach)} away${range.digital > 1 ? ', counting digital zoom' : ''}.`);
     }
     if (v.height > room.ceilingHeight) warnings.push('The camera is above the ceiling.');
-    return { ...r, density: r.density && r.density * Math.min(1, realPixels(range, zoom) / OUTPUT), hfov, zoom, range, shots, near, far, nearAt: ends[away.indexOf(near)], farAt: ends[away.indexOf(far)], faces: vip ? null : middle(out0.grid), holds: fit <= v.wide, pan, warnings, wall, center: c, zones: targets.map(z => z.zone) };
+    return { ...r, density: r.density && r.density * Math.min(1, realPixels(range, zoom) / OUTPUT), hfov, zoom, range, shots, near, far, nearAt: ends[away.indexOf(near)], farAt: ends[away.indexOf(far)], faces: vip ? null : audience(room), holds: fit <= v.wide, pan, warnings, wall, center: c, zones: targets.map(z => z.zone) };
   };
 }
 

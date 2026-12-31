@@ -5,6 +5,7 @@ import { zoneProblem } from './zones.js';
 import { ceilingProblem } from './ceiling.js';
 import { baseOf, validItem, CONTENTS } from './kinds.js';
 import { FREE, STANDS } from './mounts.js';
+import { peopleProblem } from './people.js';
 const FT = 0.3048;
 const area = { key: 'whole', type: 'choice', label: 'Area to use', options: [[false, 'The areas drawn on the plan'], [true, 'The whole room']], default: false };
 const only = (key, value) => v => v[key] === value, fixed = v => !FREE.includes(v.mount), loose = v => FREE.includes(v.mount);
@@ -15,7 +16,7 @@ const FACING = { key: 'facing', type: 'number', label: 'Direction it faces, cloc
 // A display or camera away from the walls has a point of its own too.
 const placeable = k => /^(speakers|arrays|table|(far|display|camera|vipcam|prescam)([2-9]|1[0-2])?)$/.test(k);
 // What the overall plan can show. The methods are drawn as how far the display in use reaches.
-export const LAYERS = ['area', 'display', 'speakers', 'arrays', 'table', 'camera', 'tiles'];
+export const LAYERS = ['area', 'people', 'display', 'camera', 'speakers', 'arrays', 'table', 'furniture', 'tiles'];
 export const METHOD_LAYERS = ['ratio4', 'ratio6', 'ratio8', 'bdm', 'adm', 'desktop', 'legrand'];
 export const REPORT_KEYS = ['plan', 'display', 'speakers', 'arrays', 'table', 'camera'];
 
@@ -115,7 +116,7 @@ export const CALC_INPUTS = {
 
 export const inputsOf = kind => CALC_INPUTS[baseOf(kind)];
 
-/** Coverage gaps this close to the edge of an area, or to a wall, are not flagged. An area can have its own distance. */
+/** Coverage gaps this close to a wall are not flagged. An area can have its own distance. */
 export const BUFFER = { on: true, size: FT, most: 6 * FT };
 
 /** Says what is wrong with a file's calculator settings, or null. */
@@ -141,7 +142,7 @@ export function calcProblem(c, walls) {
   // Until av-survey-18 each display had its own viewing model, and its own coverage switch.
   if (!c.view) for (const k of ['display', ...(c.extra ?? [])]) { const own = c[k]; if (baseOf(k) !== 'display' || !own || typeof own !== 'object') continue; const mine = Object.fromEntries(CALC_INPUTS.view.filter(i => own[i.key] != null).map(i => [i.key, own[i.key]])); for (const i of CALC_INPUTS.view) delete own[i.key]; if (Object.keys(mine).length) c.view ??= mine; }
   if (Array.isArray(c.shown)) c.shown = [...new Set(c.shown.filter(k => !/^cover:/.test(k)).map(k => `${k}`.replace(/:display\d*$/, '')))];
-  const wrong = (c.zones != null && zoneProblem(c.zones)) || ceilingProblem(c.ceiling);
+  const wrong = (c.zones != null && zoneProblem(c.zones)) || ceilingProblem(c.ceiling) || (c.people != null && peopleProblem(c.people));
   if (wrong) return wrong;
   if (c.report != null && !(Array.isArray(c.report) && c.report.every(k => REPORT_KEYS.includes(k)))) return 'calculator list';
   if (c.shown != null && !(Array.isArray(c.shown) && c.shown.every(k => typeof k === 'string'))) return 'plan layers';

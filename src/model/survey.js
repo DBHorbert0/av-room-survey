@@ -216,9 +216,11 @@ function relay(room, calcs) {
   for (const o of room.objects) {
     const [x, z] = follow([o.position[0], o.position[2]], kept, moved);
     o.position = [x, o.position[1], z];
+    if (o.from) { const [a, b] = follow([o.from.position[0], o.from.position[2]], kept, moved); o.from.position = [a, o.from.position[1], b]; }
   }
   const shift = list => list.map(p => follow(p, kept, moved));
   for (const z of calcs?.zones ?? []) z.points = shift(z.points);
+  for (const p of calcs?.people ?? []) [p.point] = shift([p.point]);
   for (const k of Object.keys(calcs?.placed ?? {})) calcs.placed[k] = shift(calcs.placed[k]);
 }
 
@@ -352,7 +354,7 @@ export function readSurvey(data) {
     for (const x of r[g]) {
       if (typeof x?.id !== 'string' || typeof x.label !== 'string') bad(`${g} entry`);
       for (const n of names) if (!dimOk(x[n]) || (g !== 'measurements' && !(g === 'walls' && n === 'height') && valueOf(x[n]) == null)) bad(`${g} ${n}`);
-      if ((g === 'walls' || g === 'objects') && !(vec(x.position, 3) && vec(x.axis, 2))) bad(`${g} position`);
+      if ((g === 'walls' || g === 'objects') && !(vec(x.position, 3) && vec(x.axis, 2) && (x.from == null || (vec(x.from.position, 3) && vec(x.from.axis, 2))))) bad(`${g} position`);
       if (g === 'walls' && x.span != null && !num(x.span)) bad('wall span');
       if (g === 'walls' && !num(x.thickness)) bad('wall thickness');
       if (g === 'walls' && x.topProfile != null && !(Array.isArray(x.topProfile) && x.topProfile.every(p => vec(p, 2)))) bad('wall top');

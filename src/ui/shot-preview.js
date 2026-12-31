@@ -1,20 +1,27 @@
 // The picture sent to the far end, drawn in the room from where the lens is. An illustration, not a sample from a real camera. Screen code.
 import { zoomAngle, realPixels, zoomKind, OUTPUT } from '../calculators/shots.js';
 import { baseOf, isDisplay } from '../model/kinds.js';
+import { headOf, isStanding, lookPoint } from '../model/people.js';
 import { roomScene, seatNear, lensOf, aimAt, lookDown, shotCorners, pictureOf } from '../drawing/room-view.js';
 import { render } from '../drawing/mesh.js';
 
 const WIDE = 1280, TALL = 720, INSET = 160; // INSET: pixels of the 1080p picture shown enlarged in the corner
 
-/** Everything that stays the same while the zoom slider moves. spot: far | near. look: ahead | camera. */
+/** Who the picture is about: the spot picked, or the first person placed that this camera is for, or the farthest spot. */
+export const subjectOf = (room, kind, spot) => {
+  const type = { vipcam: 'vip', prescam: 'presenter' }[baseOf(kind)], mine = room.people.filter(p => p.type === type);
+  return ['far', 'near'].includes(spot) ? spot : (mine.find(p => p.id === spot) ?? mine[0])?.id ?? 'far';
+};
+/** Everything that stays the same while the zoom slider moves. spot: far, near, or the id of someone placed. look: ahead | camera, for anyone not placed by hand. */
 export function previewScene(room, all, kind, { spot = 'far', look = 'ahead', seen = () => true }) {
   const { result: r, values: v } = all[kind], own = baseOf(kind) !== 'camera', base = lensOf(r, v.height), { eye } = base;
-  const displays = Object.keys(all).filter(k => isDisplay(k) && all[k].result).map(k => all[k].result), flat = [eye[0], eye[2]];
-  const shown = Object.keys(all).filter(k => isDisplay(k) && all[k].result && seen(k)).map(k => all[k].result);
-  // Someone presenting faces the audience. Everyone else faces the display nearest to them.
-  const front = p => r.faces ?? displays.map(d => d.center).sort((a, b) => Math.hypot(a[0] - p[0], a[1] - p[1]) - Math.hypot(b[0] - p[0], b[1] - p[1]))[0] ?? flat;
-  const people = [...new Set(own ? [spot] : ['far', 'near'])].map(k => { const at = seatNear(room, r[`${k}At`]); return { at, headTop: v.headTop, standing: baseOf(kind) === 'prescam', toward: look === 'camera' ? flat : front(at) }; });
-  return { tris: roomScene(room, { eye, people, displays: shown }), base, eye, person: people[0], headTop: v.headTop, hfov: r.hfov, eyes: v.headTop - 0.112, down: lookDown(eye, people[0].at, v.headTop) };
+  const shown = Object.keys(all).filter(k => isDisplay(k) && all[k].result && seen(k)).map(k => all[k].result), flat = [eye[0], eye[2]], gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const placed = room.people.map(p => ({ id: p.id, at: p.point, headTop: headOf(p), standing: isStanding(p), toward: lookPoint(p, room, all, flat) }));
+  const guess = k => { const at = seatNear(room, r[`${k}At`]); return { at, headTop: v.headTop, standing: baseOf(kind) === 'prescam', toward: look === 'camera' ? flat : lookPoint({ point: at, type: baseOf(kind) === 'prescam' ? 'presenter' : 'vip' }, room, all) }; };
+  // The people placed are always there. Without any, a room camera shows the farthest and nearest seats.
+  const who = own ? placed.find(p => p.id === spot) ?? guess(spot === 'near' ? 'near' : 'far') : null, extra = own ? (placed.includes(who) ? [] : [who]) : placed.length ? [] : [guess('far'), guess('near')];
+  const people = [...extra, ...placed.filter(p => extra.every(q => gap(p.at, q.at) > 0.45))], person = who ?? extra[0] ?? [...placed].sort((a, b) => gap(b.at, flat) - gap(a.at, flat))[0];
+  return { tris: roomScene(room, { eye, people, displays: shown }), base, eye, person, headTop: person.headTop, hfov: r.hfov, eyes: person.headTop - 0.112, down: lookDown(eye, person.at, person.headTop) };
 }
 const bitmap = (bytes, w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(new ImageData(bytes, w, h), 0, 0); return c; };
 

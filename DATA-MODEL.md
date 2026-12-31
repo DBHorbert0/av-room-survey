@@ -19,7 +19,7 @@ Value used: `override` if set, else `scanned`. The scanned number is never chang
 | `room.ceilingHeight` | Dimension |
 | `room.walls[]` | below |
 | `room.openings[]` | below |
-| `room.objects[]` | id, kind, label, `position` (center), `axis`, Dimensions width, depth, height |
+| `room.objects[]` | id, kind, label, `position` (center), `axis`, Dimensions width, depth, height, `placed`, `from`, `turned` (from av-survey-22, below) |
 | `room.measurements[]` | id, label, `value` (Dimension) |
 | `pins[]` | Site items, below |
 | `noneFound[]` | Optional. Kinds of site item someone looked for and did not find |
@@ -64,3 +64,8 @@ From av-survey-19:
 - `mount` on a display (wall, ceiling, cart) or camera (above, below, wall, ceiling, table, cart). Away from the walls the point is in `calcs.placed` under the item's name and `facing` is degrees clockwise from the top of the plan. Calculators get a stand-in wall for it (`src/model/mounts.js`).
 - `calcs.hidden`: display and camera names, `fov:<camera>` for a camera's view, `cover:<display>` for one display's coverage, `cover` for all of it. `calcs.shown` can hold `heat:A` or `heat:all` for a heatmap, and `calcs.view.gap` is the gap between displays. `calcs.groups`: `[{ id, kinds }]`.
 - `calcs.buffer`: `{ on, size }`, 1 ft and on when left out. `resolveRoom().buffer` is 0 when off. A zone can have a `buffer` of its own in meters, 0 for none. Without one a VIP area has none and the others follow the setting. It only changes which gaps in coverage are flagged, never a size or a distance.
+
+From av-survey-22:
+
+- `calcs.people`: `[{ id, type, point, look?, standing? }]`. `type` is vip, presenter or attendee, `point` is stored against the walls as scanned. `look` is `camera`, a display or camera name, or the id of another person; left out, presenters look at the audience and everyone else at the nearest display. `standing` is only kept when it differs from the usual (presenters stand). A camera's `aim` can be a person's id.
+- Furniture added by hand is in `room.objects` with `placed: true`. Scanned furniture that was moved keeps its scanned `{ position, axis }` in `from`, and `turned` when it was also turned.

@@ -1,11 +1,11 @@
 // What a survey keeps for the calculators: the areas drawn, the inputs someone changed, and
 // which results go in the report. Results are worked out again each time, so they always match
 // the room. No interface code.
-import { edit, wallEnds } from './survey.js';
-import { follow } from './geometry.js';
+import { edit } from './survey.js';
+import { toRaw } from './furniture.js';
 import { REPORT_KEYS, BUFFER } from './calc-inputs.js';
 import { FREE } from './mounts.js';
-import { baseOf, isDisplay, siblings, suffix } from './kinds.js';
+import { baseOf, isDisplay, isCamera, siblings, suffix } from './kinds.js';
 import { partsOf } from './zones.js';
 import { landAll } from './ceiling.js';
 
@@ -73,6 +73,7 @@ export const removeItem = (survey, kind, at = {}) => edit(survey, s => {
   c.extra = c.extra.filter(k => k !== gone);
   const to = k => { const own = k.replace(/^(fov|cover):/, ''), pre = k.slice(0, k.length - own.length); return own === kind ? null : rename && own === next ? pre + kind : k; };
   if (c.hidden) c.hidden = c.hidden.map(to).filter(Boolean);
+  for (const p of c.people ?? []) if (isDisplay(p.look ?? '') || isCamera(p.look ?? '')) { const k = to(p.look); if (k) p.look = k; else delete p.look; }
   if (c.groups) c.groups = c.groups.map(g => ({ ...g, kinds: g.kinds.map(to).filter(Boolean) })).filter(g => g.kinds.length > 1);
 });
 
@@ -106,15 +107,23 @@ export const separateZone = (survey, id) => edit(survey, s => {
   s.calcs.zones = list.flatMap(x => (x !== z ? [x] : partsOf(z).map((p, i) => ({ id: i ? `z${++n}` : id, type: z.type, shape: p.shape, points: p.points, ...(p.radius ? { radius: p.radius } : {}), ...(z.name && !i ? { name: z.name } : {}), ...(z.buffer != null ? { buffer: z.buffer } : {}) }))));
 });
 
-/** Points on the resolved plan -> stored points, against the walls as scanned. */
-function toRaw(s, room, points) {
-  const raw = wallEnds(s.room);
-  return points.map(p => {
-    let q = follow(p, room.walls, raw);
-    for (let i = 0; i < 6; i++) { const at = follow(q, raw, room.walls); q = [q[0] + p[0] - at[0], q[1] + p[1] - at[1]]; }
-    return q;
-  });
-}
+/** People on the plan, see people.js. person: { type, point, look?, standing? }, point on the final plan. */
+export const addPerson = (survey, room, person) => edit(survey, s => {
+  const list = (s.calcs ??= {}).people ??= [];
+  list.push({ ...person, id: `p${Math.max(0, ...list.map(p => +p.id.slice(1))) + 1}`, point: toRaw(s, room, [person.point])[0] });
+});
+/** changes: type, point, look, standing. null goes back to the usual. */
+export const setPerson = (survey, room, id, changes) => edit(survey, s => {
+  const p = s.calcs.people.find(x => x.id === id);
+  Object.assign(p, changes, changes.point ? { point: toRaw(s, room, [changes.point])[0] } : {});
+  for (const k of ['look', 'standing']) if (p[k] == null) delete p[k];
+});
+/** Whoever looked at someone who goes looks at the usual thing again, as does a camera that aimed at them. */
+export const removePeople = (survey, ids) => edit(survey, s => {
+  const c = s.calcs; c.people = c.people.filter(p => !ids.includes(p.id));
+  for (const p of c.people) if (ids.includes(p.look)) delete p.look;
+  for (const k of c.extra ?? []) if (ids.includes(c[k]?.aim)) delete c[k].aim;
+});
 
 /** Keeps the places someone chose for one kind of item (see PLACED). null goes back to the automatic layout. */
 export const setPlaced = (survey, room, kind, points) => edit(survey, s => {

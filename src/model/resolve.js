@@ -6,10 +6,11 @@ import { BUFFER } from './calc-inputs.js';
 import { wallEnds, findGap, STUB } from './survey.js';
 import { sub, len, follow, solveCorners, traceOutline } from './geometry.js';
 import { formatFtIn } from './units.js';
+import { named } from './people.js';
 import { zoneOutline, ZONE_TYPES } from './zones.js';
 
 /**
- * -> { walls, objects, zones (areas drawn, each with an outline), loops, closed, edges, floorArea, ceilingHeight, bounds, warnings }
+ * -> { walls, objects, people (each with a name), zones (areas drawn, each with an outline), loops, closed, edges, floorArea, ceilingHeight, bounds, warnings }
  * Each wall runs a -> b, left to right as seen from inside; `out` points away
  * from the room (from its larger side, for a wall with floor on both sides).
  * `edges` are the outline and columns only: use them to ask if a point is in the room.
@@ -59,7 +60,7 @@ export function resolveRoom(survey) {
   // Furniture moves with the wall it stands near.
   const objects = room.objects.map(o => {
     return {
-      id: o.id, kind: o.kind, label: o.label, axis: o.axis, dims: o,
+      id: o.id, kind: o.kind, label: o.label, axis: o.axis, dims: o, placed: !!o.placed, moved: !!o.from, faced: !!(o.placed || o.turned), // faced: its front is known
       center: follow([o.position[0], o.position[2]], ends, walls),
       bottom: Math.max(0, o.position[1] - (o.height.scanned ?? valueOf(o.height)) / 2),
       width: valueOf(o.width), depth: valueOf(o.depth), height: valueOf(o.height),
@@ -82,7 +83,8 @@ export function resolveRoom(survey) {
   const xs = walls.flatMap(w => [w.a[0], w.b[0]]), zs = walls.flatMap(w => [w.a[1], w.b[1]]);
   return {
     walls, objects, loops, closed, zones: tagged(survey.calcs?.zones ?? []).map(z => { const at = { ...z, points: z.points.map(p => follow(p, ends, walls)) }; return { ...at, outline: zoneOutline(at) }; }), ceiling: survey.calcs?.ceiling ?? null,
-    buffer: (b => (b.on ? b.size : 0))(survey.calcs?.buffer ?? BUFFER), // gaps in coverage this close to an edge are not flagged
+    people: named((survey.calcs?.people ?? []).map(p => ({ ...p, point: follow(p.point, ends, walls) }))),
+    buffer: (b => (b.on ? b.size : 0))(survey.calcs?.buffer ?? BUFFER), // gaps in coverage this close to a wall are not flagged
     placed: Object.fromEntries(Object.entries(survey.calcs?.placed ?? {}).map(([k, list]) => [k, list.map(p => follow(p, ends, walls))])), edges: loops.flatMap(l => l.edges), ceilingHeight: ceiling, warnings,
     floorArea: closed ? loops.reduce((s, l) => s + l.area, 0) : null,
     bounds: walls.length ? { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) } : null,

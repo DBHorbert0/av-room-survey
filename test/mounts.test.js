@@ -73,7 +73,7 @@ test('coverage draws three bands at 25%, and hidden parts stay off', () => {
   assert.ok(planKey(all, ['display'], r, ['cover']).length === 2 && planKey(all, ['display'], r).length === 6);
   const d = all.display.result, ring = viewBand(d, 0, 4 * d.chosen.height, () => 99); near(Math.max(...ring.map(p => Math.hypot(p[0] - d.center[0], p[1] - d.center[1]))), 4 * d.chosen.height, 1e-6);
 });
-test('the buffer leaves the strip along the edges out of coverage, and can be turned off', () => {
+test('the buffer leaves the strip along the walls out of coverage, and can be turned off', () => {
   let s = box(20, 14); s = setPlaced(s, resolveRoom(s), 'speakers', [mid(resolveRoom(s))]); const at = x => { const q = setBuffer(s, x); return runCalc(q, resolveRoom(q), 'speakers').result.covered; };
   assert.ok(at({ on: false }) < at({}) && at({}) < at({ size: 3 * FT })); assert.equal(runCalc(s, resolveRoom(s), 'speakers').result.covered, at({}));
 const q = setBuffer(s, {}), r = resolveRoom(q), a = runCalc(q, r, 'speakers').area; assert.ok(a.flags.every(p => p[0] > r.bounds.minX + FT - 1e-3 && p[1] < r.bounds.maxZ - FT + 1e-3)); assert.ok(a.points.some(p => p[0] < r.bounds.minX + 0.05));
@@ -87,13 +87,14 @@ test('the buffer never changes a size or a distance', () => {
   }
 });
 test('each area can have a buffer of its own, and VIP areas start with none', () => {
-  const pts = [[1, 1], [6, 1], [6, 3.5], [1, 3.5]]; let s = box(24, 16); s = addZone(s, resolveRoom(s), { type: 'attendee', shape: 'rect', points: pts });
-  const least = q => { const r = resolveRoom(q); return Math.min(...runCalc(q, r, 'speakers').area.flags.map(p => p[0])); }, z = q => q.calcs.zones[0].id;
-  near(least(s), 1 + FT, 0.1); assert.ok(least(s) >= 1 + FT - 1e-6); near(least(setZone(s, resolveRoom(s), z(s), { buffer: 0 })), 1, 0.01); assert.ok(least(setZone(s, resolveRoom(s), z(s), { buffer: 0.6 })) >= 1.6 - 1e-6);
-  { const q = setZone(s, resolveRoom(s), z(s), { type: 'vip' }), v = runCalc(q, resolveRoom(q), 'speakers').area.vips[0]; assert.ok(v.flags.length > 0.99 * v.points.length); } near(least(setBuffer(s, { on: false })), 1, 0.01);
-  const own = setZone(setBuffer(s, { on: false }), resolveRoom(s), z(s), { buffer: 0.6 }); assert.ok(least(own) >= 1.6 - 1e-6); assert.equal(readSurvey(JSON.parse(JSON.stringify(own))).calcs.zones[0].buffer, 0.6);
+  const inner = [[1, 1], [6, 1], [6, 3.5], [1, 3.5]], pts = [[0, 1], [6, 1], [6, 3.5], [0, 3.5]], area = points => { const s = box(24, 16); return addZone(s, resolveRoom(s), { type: 'attendee', shape: 'rect', points }); };
+  const least = q => { const r = resolveRoom(q); return Math.min(...runCalc(q, r, 'speakers').area.flags.map(p => p[0])); }, z = q => q.calcs.zones[0].id, s = area(pts);
+  near(least(area(inner)), 1, 0.01); // an edge away from the walls has no buffer
+  near(least(s), FT, 0.1); assert.ok(least(s) >= FT - 1e-6); near(least(setZone(s, resolveRoom(s), z(s), { buffer: 0 })), 0, 0.01); assert.ok(least(setZone(s, resolveRoom(s), z(s), { buffer: 0.6 })) >= 0.6 - 1e-6);
+  { const q = setZone(s, resolveRoom(s), z(s), { type: 'vip' }), v = runCalc(q, resolveRoom(q), 'speakers').area.vips[0]; assert.ok(v.flags.length > 0.99 * v.points.length); } near(least(setBuffer(s, { on: false })), 0, 0.01);
+  const own = setZone(setBuffer(s, { on: false }), resolveRoom(s), z(s), { buffer: 0.6 }); assert.ok(least(own) >= 0.6 - 1e-6); assert.equal(readSurvey(JSON.parse(JSON.stringify(own))).calcs.zones[0].buffer, 0.6);
   assert.equal('buffer' in setZone(own, resolveRoom(own), z(own), { buffer: null }).calcs.zones[0], false);
-  const both = addZone(s, resolveRoom(s), { type: 'vip', shape: 'rect', points: [[1, 1], [2, 1], [2, 2], [1, 2]] }); near(least(both), 1, 0.01); // a VIP area inside counts to its edge
+  const both = addZone(s, resolveRoom(s), { type: 'vip', shape: 'rect', points: [[0, 1], [1, 1], [1, 2], [0, 2]] }); near(least(both), 0, 0.01); // a VIP area against a wall counts up to it
 });
 test('a heatmap for each content, and coverage switched per display', () => {
   let s = addItem(box(40, 20), 'display2', { content: 'B' }); const r = resolveRoom(s), all = runAll(s, r), [a, b] = [all.display.result, all.display2.result], ahead = (d, x) => [0, 1].map(k => d.center[k] - d.wall.out[k] * x);

@@ -267,7 +267,7 @@ function roomTables(f, survey, room) {
       w.openings.map(o => `${o.label}: ${dimText(o.dims.width)} x ${dimText(o.dims.height)}, ${dimText(o.dims.offset)} from left corner${o.sill > 0.02 ? `, sill ${dimText(o.dims.sill)}` : ''}`).join('\n') || '-'] })), 'Walls, seen from inside');
   const chairs = survey.room.objects.filter(o => o.kind === 'chair').length;
   if (room.objects.length) table(f, [{ title: 'Item', w: 40 }, { title: 'Width', w: 20 }, { title: 'Depth', w: 20 }, { title: 'Height', w: 20 }],
-    [...survey.room.objects.filter(o => o.kind !== 'chair').map(o => ({ cells: [o.label, dimText(o.width), dimText(o.depth), dimText(o.height)] })),
+    [...survey.room.objects.filter(o => o.kind !== 'chair').map(o => ({ cells: [`${o.label}${o.placed ? ' (planned)' : ''}`, dimText(o.width), dimText(o.depth), dimText(o.height)] })),
       ...(chairs ? [{ cells: [`Chairs: ${chairs}`, '-', '-', '-'] }] : [])], 'Furniture and equipment in the room data');
   if (survey.room.measurements.length) table(f, [{ title: 'Measurement', w: 60 }, { title: 'Value', w: 40 }],
     survey.room.measurements.map(m => ({ cells: [m.label, dimText(m.value)] })), 'Other measurements');
