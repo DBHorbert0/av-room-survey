@@ -2,20 +2,21 @@
 import { SHOTS, zoomKind, zoomAngle, realPixels } from './shots.js';
 import { formatFtIn, formatArea } from '../model/units.js';
 import { METHODS } from './display.js';
+import { baseOf } from '../model/kinds.js';
 import { ZONE_TYPES } from '../model/zones.js';
 
 export const CALC_NAMES = { display: 'Display size', speakers: 'Ceiling speakers', arrays: 'Ceiling microphone arrays', table: 'Table microphones', camera: 'Camera view', vipcam: 'VIP camera', prescam: 'Presenter camera' };
 export const INTENT = 'Design-intent geometry only. This does not predict loudness, speech clarity or room acoustics.';
 const ft = m => formatFtIn(m), inches = m => `${Math.round(m / 0.0254)}"`, pct = v => `${Math.floor(v * 100 + 0.01)}%`, many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const panel = r => (r.tech === 'panel' ? (r.usedIn ? `${r.usedIn}" panel` : `Image ${inches(r.chosen.diagonal)} diagonal`) : `${r.usedIn}" ${r.tech === 'dvled' ? 'LED wall' : 'projected image'}`);
-const zoneName = z => `${z.name || ZONE_TYPES[z.type].name}${z.name ? ` (${ZONE_TYPES[z.type].name})` : ' area'}`;
+const zoneName = z => `${z.name || z.tag || ZONE_TYPES[z.type].name}${z.name ? ` (${ZONE_TYPES[z.type].name})` : ' area'}`;
 const round = (n, step) => (Math.ceil(n / step - 0.01) * step).toLocaleString('en-US'), HAND = ['Layout', 'Placed by hand'];
 
 /** -> { title, headline, rows: [[name, value]], warnings, notes } or { title, error } */
 export function calcText(c) {
-  const title = CALC_NAMES[c.kind];
+  const title = c.name ?? CALC_NAMES[baseOf(c.kind)];
   if (c.error) return { title, error: c.error };
-  const { result: r, values: v, area } = c, base = TEXT[c.kind](r, v, c);
+  const { result: r, values: v, area } = c, base = TEXT[baseOf(c.kind)](r, v, c);
   const where = area && ['Area used', `${area.drawn ? `Drawn on the plan${area.vips.length ? ', VIP included' : ''}` : area.boxed ? 'Overall rectangle, because the room outline is open' : 'Whole room'}, about ${formatArea(area.size)}${area.less ? ', less exclusion areas' : ''}`];
   return { title, ...base, rows: [...base.rows, ...(where ? [where] : [])], warnings: r.warnings };
 }
@@ -37,6 +38,7 @@ const extraCamera = (r, v, c) => ({
   headline: shotHeadline(r.shots),
   rows: [
     ...r.shots.map(x => [SHOTS[x.shot].name, `${x.ok ? 'Yes' : 'No'}. ${x.fits ? '' : 'Nearest spot is too close. '}Needs ${times(Math.max(1, x.zoom))} at the far side${x.how === 'digital' ? ', part of it digital' : ''}. Works from ${ft(x.closest)} to ${ft(x.opticalReach)}${r.range.digital > 1 ? `, or ${ft(x.reach)} with digital zoom` : ''}`]),
+    ['Aimed at', r.zones.map(zoneName).join(', ')],
     ['Distance to the area', `${ft(r.near)} to ${ft(r.far)}`],
     ['Lens', `${deg(v.wide)} at its widest, ${deg(zoomAngle(r.range, r.range.optical))} at ${times(v.optical)} optical${c.from.wide === 'default' && c.from.optical === 'default' ? ', assumed' : ''}`],
     ['Whole area in one picture', r.holds ? 'Yes' : 'No, not even at its widest'],
@@ -55,6 +57,7 @@ const TEXT = {
     return {
       headline: r.bigEnough ? panel(r) : `${panel(r)} is too small`,
       rows: [
+        ...(c.name ? [['Content', r.content]] : []),
         ['Method', METHODS[v.method].name + how],
         ['Smallest image', `${inches(r.minimum.diagonal)} diagonal, ${inches(r.minimum.height)} high`],
         ...(r.tech === 'panel' ? [] : [['Image', `${ft(r.chosen.width)} wide x ${ft(r.chosen.height)} high`]]),

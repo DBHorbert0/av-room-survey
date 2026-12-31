@@ -4,16 +4,19 @@
 import { edit, wallEnds } from './survey.js';
 import { follow } from './geometry.js';
 import { REPORT_KEYS } from './calc-inputs.js';
+import { baseOf, isDisplay, siblings, suffix } from './kinds.js';
+import { partsOf } from './zones.js';
 import { landAll } from './ceiling.js';
 
 /** changes: { field: value }; null goes back to the default or to the survey's own value. */
 export const setCalc = (survey, kind, changes) => edit(survey, s => {
   const c = s.calcs ??= {}, own = { ...c[kind], ...changes }, was = c[kind] ?? {};
   // With the camera below the display one height sets the other, so the last one entered wins.
-  const d = kind === 'display' ? own : c.display, cam = kind === 'camera' ? own : c.camera;
-  if (cam?.mount === 'below' && d && (!cam.wallId || !d.wallId || cam.wallId === d.wallId)) {
-    if (kind === 'camera' && own.height != null && own.height !== was.height) delete d.imageBottom;
-    if (kind === 'display' && own.imageBottom != null && own.imageBottom !== was.imageBottom) delete cam.height;
+  if (['display', 'camera'].includes(baseOf(kind))) for (const other of siblings(survey, isDisplay(kind) ? 'camera' : 'display')) {
+    const [dk, ck] = isDisplay(kind) ? [kind, other] : [other, kind], d = dk === kind ? own : c[dk], cam = ck === kind ? own : c[ck];
+    if (!d || !cam || cam.mount !== 'below' || !(dk === 'display' && ck === 'camera' ? !cam.wallId || !d.wallId || cam.wallId === d.wallId : d.wallId && cam.wallId === d.wallId && Math.abs((cam.along ?? d.along) - d.along) < 0.75)) continue;
+    if (kind === ck && own.height != null && own.height !== was.height) delete d.imageBottom;
+    if (kind === dk && own.imageBottom != null && own.imageBottom !== was.imageBottom) delete cam.height;
   }
   for (const [k, v] of Object.entries(own)) if (v == null) delete own[k];
   c[kind] = own;
@@ -46,8 +49,42 @@ export function setCeiling(survey, room, changes) {
   return next;
 }
 export const CEILING_ITEMS = ['arrays', 'speakers'];
-/** Adds one of EXTRA_CAMERAS, or takes it out with its settings. */
-export const setExtra = (survey, kind, on) => edit(survey, s => { const c = s.calcs ??= {}; c.extra = [...(c.extra ?? []).filter(k => k !== kind), ...(on ? [kind] : [])]; if (!on) delete c[kind]; });
+/** Adds a display or camera by its name from nextItem. */
+export const addItem = (survey, kind, inputs = {}) => edit(survey, s => { const c = s.calcs ??= {}; c.extra = [...(c.extra ?? []).filter(k => k !== kind), kind]; if (Object.keys(inputs).length) c[kind] = inputs; });
+/**
+ * Takes out a display or camera with its settings. The first one of a kind keeps its name, so the next takes its place.
+ * at: { kind: { wallId, along } } where each display and camera is now, so the ones that stay do not move.
+ */
+export const removeItem = (survey, kind, at = {}) => edit(survey, s => {
+  const c = s.calcs ??= {}, base = baseOf(kind), list = siblings(s, base), next = list.find(k => k !== kind), rename = !suffix(kind) && ['display', 'camera'].includes(kind);
+  if (rename && !next) return;
+  for (const k of list) if (k !== kind && at[k]) c[k] = { ...at[k], ...c[k] };
+  const swap = (from, to) => { if (c[from]) c[to] = c[from]; else delete c[to]; delete c[from]; };
+  const far = k => `far${suffix(k)}`, placed = c.placed ?? {}, gone = rename ? next : kind;
+  if (rename) swap(next, kind); else delete c[kind];
+  if (base === 'display') {
+    if (rename && placed[far(next)]) placed[far(kind)] = placed[far(next)]; else if (rename) delete placed[far(kind)];
+    delete placed[far(gone)];
+    c.shown = c.shown?.filter(k => !k.endsWith(`:${gone}`));
+    if (!c.shown) delete c.shown;
+  }
+  c.extra = c.extra.filter(k => k !== gone);
+});
+
+/** Makes one area out of several of the same kind. It keeps the first one's place in the list and the first name given. */
+export const combineZones = (survey, ids) => edit(survey, s => {
+  const list = s.calcs.zones, some = ids.map(id => list.find(z => z.id === id)).filter(Boolean), [first] = some;
+  if (some.length < 2 || some.some(z => z.type !== first.type)) return;
+  const parts = some.flatMap(partsOf), name = some.find(z => z.name)?.name;
+  const one = { id: first.id, type: first.type, shape: 'group', points: parts.flatMap(p => p.points), parts: parts.map(p => ({ shape: p.shape, n: p.points.length, ...(p.radius ? { radius: p.radius } : {}) })), ...(name ? { name } : {}) };
+  s.calcs.zones = list.filter(z => z === first || !some.includes(z)).map(z => (z === first ? one : z));
+});
+/** The areas it was made of, as separate areas again. The first keeps the id and the name. */
+export const separateZone = (survey, id) => edit(survey, s => {
+  const list = s.calcs.zones, z = list.find(x => x.id === id);
+  let n = Math.max(0, ...list.map(x => +x.id.slice(1) || 0));
+  s.calcs.zones = list.flatMap(x => (x !== z ? [x] : partsOf(z).map((p, i) => ({ id: i ? `z${++n}` : id, type: z.type, shape: p.shape, points: p.points, ...(p.radius ? { radius: p.radius } : {}), ...(z.name && !i ? { name: z.name } : {}) }))));
+});
 
 /** Points on the resolved plan -> stored points, against the walls as scanned. */
 function toRaw(s, room, points) {
@@ -63,7 +100,7 @@ function toRaw(s, room, points) {
 export const setPlaced = (survey, room, kind, points) => edit(survey, s => {
   const c = s.calcs ??= {}, placed = c.placed ??= {};
   if (points) placed[kind] = toRaw(s, room, points); else delete placed[kind];
-  if (kind === 'far' && points && c.display) delete c.display.farthest; // the point now says how far
+  if (/^far/.test(kind) && points) delete c[`display${kind.slice(3)}`]?.farthest; // the point now says how far
 });
 export const setShown = (survey, shown) => edit(survey, s => { (s.calcs ??= {}).shown = shown; });
 

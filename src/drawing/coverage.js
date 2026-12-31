@@ -1,7 +1,10 @@
 // Plans with calculator results on them, for the screen and the report. No interface code.
 import { insideWalls } from '../model/geometry.js';
 import { formatFtIn, formatArea } from '../model/units.js';
-import { ZONE_TYPES, zoneSize } from '../model/zones.js';
+import { ZONE_TYPES, zoneSize, zoneOutlines, zoneBorder } from '../model/zones.js';
+import { baseOf, isDisplay, isCamera, suffix } from '../model/kinds.js';
+import { displaysTogether, camerasTogether } from '../calculators/together.js';
+import { viewOutline } from '../calculators/display.js';
 import { TILES, tileLines, tileSplits } from '../model/ceiling.js';
 import { Sheet, INK, GREY, LIGHT, RED, WHITE } from './sheet.js';
 
@@ -9,7 +12,12 @@ export const COLORS = {
   area: '#a07800', display: '#1f2a44', speakers: '#1a5fb4', arrays: '#0b7a55', table: '#8a3ab9', camera: '#c2570c', vipcam: '#8c1d4f', prescam: '#6a4bb5', tiles: '#aab2b8',
   ratio4: '#b3261b', ratio6: '#c2570c', ratio8: '#a07800', bdm: '#0b7a55', adm: '#5b6065', desktop: '#8a3ab9', legrand: '#00838f',
 };
-const EXTRA = [['vipcam', 'VIP camera'], ['prescam', 'Presenter camera']], CAMERAS = ['camera', 'vipcam', 'prescam'];
+const DISPLAYS = ['#1f2a44', '#b5179e', '#00838f', '#7a5a00', '#5b6065', '#3f51b5'];
+/** Each display has its own color, so their coverage can be told apart. Cameras go by their kind. */
+export const colorOf = kind => (isDisplay(kind) ? DISPLAYS[((+suffix(kind) || 1) - 1) % DISPLAYS.length] : COLORS[baseOf(kind)]);
+/** Layers of one display: 'cover' for where it can be read, or a sizing method. */
+export const displayLayer = (what, kind) => (kind === 'display' && what !== 'cover' ? what : `${what}:${kind}`);
+const found = (calcs, test) => Object.keys(calcs).filter(k => test(k) && calcs[k].result);
 const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** What each layer on an overall plan stands for: [{ key, color, text }]. */
@@ -17,18 +25,21 @@ export function planKey(all, layers, room) {
   const r = Object.fromEntries(Object.entries(all).map(([k, c]) => [k, c.result])), out = [];
   const add = (key, text) => { if (layers.includes(key) && text) out.push({ key, color: COLORS[key], text }); };
   if (layers.includes('area')) for (const z of room.zones) out.push({ key: 'area', color: ZONE_TYPES[z.type].color, text: `${zoneLabel(z)}, ${formatArea(zoneSize(z))}` });
-  add('display', r.display && `Display, ${Math.round(r.display.chosen.diagonal / 0.0254)}" diagonal, and farthest viewer`);
+  const screens = found(all, isDisplay), cams = found(all, isCamera), named = (k, plain) => all[k].name ?? plain;
+  if (layers.includes('display')) for (const k of screens) out.push({ key: k, color: colorOf(k), text: `${named(k, 'Display')}, ${Math.round(r[k].chosen.diagonal / 0.0254)}" diagonal${screens.length > 1 ? `, content ${r[k].content}` : ''}, and farthest viewer` });
   add('speakers', r.speakers && count(r.speakers.count, 'ceiling speaker'));
   add('arrays', r.arrays?.count != null && count(r.arrays.count, 'ceiling microphone array'));
   add('table', r.table?.spots && count(r.table.count, 'table microphone'));
-  add('camera', r.camera && `Camera, ${all.camera.values.hfov} degree view. Red dots are out of view`);
+  if (layers.includes('camera')) for (const k of cams) { const room = baseOf(k) === 'camera'; out.push({ key: k, color: colorOf(k), text: `${named(k, room ? 'Camera' : baseOf(k) === 'vipcam' ? 'VIP camera' : 'Presenter camera')}, ${+r[k].hfov.toFixed(1)} degree view${k === 'camera' ? '. Red dots are out of view' : ''}` }); }
   add('tiles', room.ceiling && room.walls.length && `Ceiling tiles, ${TILES[room.ceiling.tile]}. ${room.ceiling.edge ? 'Edge tiles as entered' : 'Assumed centered'}`);
-  if (layers.includes('camera')) for (const [k, name] of EXTRA) if (r[k]) out.push({ key: k, color: COLORS[k], text: `${name}, ${+r[k].hfov.toFixed(1)} degree view` });
-  for (const m of r.display?.reaches ?? []) add(m.key, `${m.label}: this display reaches ${formatFtIn(m.reach)}${m.depth ? ' of room depth' : ''}`);
+  for (const k of screens) {
+    if (layers.includes(displayLayer('cover', k))) out.push({ key: displayLayer('cover', k), color: colorOf(k), text: `${named(k, 'Display')}: where it can be read. Red crosses cannot see ${screens.length > 1 ? 'every content' : 'it'}` });
+    for (const m of r[k].reaches) if (layers.includes(displayLayer(m.key, k))) out.push({ key: m.key, color: COLORS[m.key], text: `${m.label}: ${all[k].name ?? 'this display'} reaches ${formatFtIn(m.reach)}${m.depth ? ' of room depth' : ''}` });
+  }
   return out;
 }
 
-export const zoneLabel = z => z.name || (z.type === 'exclude' ? 'Exclusion' : ZONE_TYPES[z.type].name);
+export const zoneLabel = z => z.name || z.tag || (z.type === 'exclude' ? 'Exclusion' : ZONE_TYPES[z.type].name);
 
 /** What to draw on top of the room for each kind of result, and how far from it circles reach. */
 const spotsOf = (kind, c) => {
@@ -57,16 +68,37 @@ export function drawPlan(s, box, room, calcs, layers, { fixed = false, pad = 16,
   const c0 = view?.c ?? [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2], P = ([x, z]) => [box.x + box.w / 2 + (x - c0[0]) * k, box.y + box.h / 2 + (z - c0[1]) * k];
 
   const order = Object.keys(ZONE_TYPES), zones = on('area') ? [...room.zones].sort((p, q) => order.indexOf(p.type) - order.indexOf(q.type)) : [];
-  for (const z of zones) s.poly(z.outline.map(P), { fill: ZONE_TYPES[z.type].fill, stroke: ZONE_TYPES[z.type].color, w: 0.9, dash: [4, 2] });
+  for (const z of zones) {
+    const { fill, color } = ZONE_TYPES[z.type], group = z.shape === 'group';
+    for (const ring of zoneOutlines(z)) s.poly(ring.map(P), { fill, stroke: group ? null : color, w: 0.9, dash: [4, 2] });
+    if (group) for (const [p, q] of zoneBorder(z)) s.line(...P(p), ...P(q), { stroke: color, w: 0.9, dash: [4, 2] });
+  }
+  const screens = found(calcs, isDisplay), covers = screens.filter(d => on(displayLayer('cover', d)));
+  const clear = (p, d) => Math.min(Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ), ...room.edges.flatMap(({ a, b: e }) => { // how far the room goes that way
+    const f = [e[0] - a[0], e[1] - a[1]], den = d[0] * f[1] - d[1] * f[0], q = [a[0] - p[0], a[1] - p[1]];
+    if (Math.abs(den) < 1e-9) return [];
+    const t = (q[0] * f[1] - q[1] * f[0]) / den, u = (q[0] * d[1] - q[1] * d[0]) / den;
+    return t > 0.01 && u >= 0 && u <= 1 ? [t] : [];
+  }));
+  for (const d of covers) {
+    const line = viewOutline(calcs[d].result, clear).map(P);
+    if (line.length > 2) s.poly(line, { stroke: colorOf(d), w: 1.6, fill: null });
+    line.slice(1).forEach((q, i) => { if (i % 4 === 2) s.line(...line[0], ...q, { stroke: colorOf(d), w: 0.3 }); });
+  }
   if (on('tiles') && room.ceiling) for (const [p, q] of [...tileLines(room, room.ceiling), ...tileSplits(room, ['speakers', 'arrays'].filter(on).flatMap(k => spotsOf(k, calcs[k]).spots))]) s.line(...P(p), ...P(q), { stroke: COLORS.tiles, w: 0.5 });
   for (const o of room.objects) {
     const [ax, az] = o.axis, c = P(o.center), w = o.width * k / 2, d = o.depth * k / 2;
     s.poly([[-w, -d], [w, -d], [w, d], [-w, d]].map(([p, q]) => [c[0] + p * ax - q * az, c[1] + p * az + q * ax]), { stroke: GREY, w: 0.5, fill: o.kind === 'column' ? LIGHT : null });
   }
-  const cams = on('camera') ? CAMERAS.filter(k => calcs[k]?.result).map(k => ({ ...calcs[k].result, color: COLORS[k] })) : [];
-  for (const cam of cams) if (!cam.shots) { // the ones that zoom in on one person leave the rest out on purpose
-    const step = Math.ceil(cam.missed.length / 250);
-    cam.missed.forEach((m, i) => { if (i % step === 0) s.circle(...P(m.p), 1.1, { fill: RED, stroke: null }); });
+  if (covers.length) {
+    const { missed } = displaysTogether(screens.map(d => calcs[d].result)), step = Math.ceil(missed.length / 250);
+    missed.forEach((p, i) => { if (i % step === 0) { const [x, y] = P(p); for (const e of [-1, 1]) s.line(x - 2, y - 2 * e, x + 2, y + 2 * e, { stroke: RED, w: 0.8 }); } });
+  }
+  const cams = on('camera') ? found(calcs, isCamera).map(k => ({ ...calcs[k].result, color: colorOf(k), kind: k })) : [];
+  const rooms = cams.filter(c => baseOf(c.kind) === 'camera'); // VIP and presenter cameras leave the rest out on purpose
+  if (rooms.length) {
+    const { missed } = camerasTogether(rooms), step = Math.ceil(missed.length / 250);
+    missed.forEach((m, i) => { if (i % step === 0) s.circle(...P(m.p), 1.1, { fill: RED, stroke: null }); });
   }
   for (const kind of ['arrays', 'speakers', 'table']) if (on(kind)) {
     const { spots, reach } = spotsOf(kind, calcs[kind]), color = COLORS[kind];
@@ -92,14 +124,15 @@ export function drawPlan(s, box, room, calcs, layers, { fixed = false, pad = 16,
     s.circle(...c, 4, { fill: cam.color, stroke: null });
   }
   for (const z of zones) { // named just inside the top edge, clear of items in the middle
-    const top = z.outline.map(P).reduce((m, p) => [m[0] + p[0] / z.outline.length, Math.min(m[1], p[1])], [0, Infinity]);
+    const top = zoneOutlines(z).map(ring => ring.map(P).reduce((m, p) => [m[0] + p[0] / ring.length, Math.min(m[1], p[1])], [0, Infinity])).reduce((m, p) => (p[1] < m[1] ? p : m));
     s.text(top[0], top[1] + font * 1.1, zoneLabel(z), { size: font, bold: true, color: ZONE_TYPES[z.type].color });
   }
-  const r = calcs.display?.result;
-  if (r) {
+  const labels = [];
+  for (const d of screens) {
+    const r = calcs[d].result;
     const w = r.wall, half = r.chosen.width / 2, plan = (x, t) => [r.center[0] + w.u[0] * x - w.out[0] * t, r.center[1] + w.u[1] * x - w.out[1] * t], at = (x, t) => P(plan(x, t));
-    const inRoom = p => (room.closed ? insideWalls(p, room.edges) : p[0] >= b.minX && p[0] <= b.maxX && p[1] >= b.minZ && p[1] <= b.maxZ), labels = [];
-    for (const m of r.reaches) if (on(m.key)) {
+    const inRoom = p => (room.closed ? insideWalls(p, room.edges) : p[0] >= b.minX && p[0] <= b.maxX && p[1] >= b.minZ && p[1] <= b.maxZ);
+    for (const m of r.reaches) if (on(displayLayer(m.key, d))) {
       const N = 90, line = Array.from({ length: N + 1 }, (_, i) => {
         if (m.depth) { const x = (i / N - 0.5) * 2 * (Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ)); return plan(x, m.reach); }
         const t = (i / N - 0.5) * Math.PI; return plan(m.reach * Math.sin(t), m.reach * Math.cos(t));
@@ -109,18 +142,19 @@ export function drawPlan(s, box, room, calcs, layers, { fixed = false, pad = 16,
       if (!shown.length) continue;
       const order = [...shown].sort((p, q) => Math.abs(p[2] - N / 2) - Math.abs(q[2] - N / 2)).map(e => P(e[0])); // labels stay near the middle and off each other
       const spot = order.find(p => labels.every(o => Math.abs(o[1] - p[1]) > font * 1.2 || Math.abs(o[0] - p[0]) > font * 8)) ?? order[0];
-      labels.push(spot); s.text(...spot, m.label, { size: font, bold: true, halo: true, color: COLORS[m.key] });
+      labels.push(spot); s.text(...spot, screens.length > 1 ? `${m.label} (${calcs[d].name})` : m.label, { size: font, bold: true, halo: true, color: COLORS[m.key] });
     }
     if (on('display')) {
-      if (r.far) { s.line(...P(r.center), ...P(r.far), { stroke: COLORS.display, w: 0.8, dash: [3, 2] }); s.circle(...P(r.far), 3, { fill: COLORS.display, stroke: null }); }
-      s.poly([at(-half, 0), at(half, 0), at(half, 4 / k), at(-half, 4 / k)], { fill: COLORS.display, stroke: null });
+      if (r.far) { s.line(...P(r.center), ...P(r.far), { stroke: colorOf(d), w: 0.8, dash: [3, 2] }); s.circle(...P(r.far), 3, { fill: colorOf(d), stroke: null }); }
+      s.poly([at(-half, 0), at(half, 0), at(half, 4 / k), at(-half, 4 / k)], { fill: colorOf(d), stroke: null });
+      if (!fixed && calcs[d].name) s.text(...at(0, (4 + font) / k), calcs[d].name, { size: font, bold: true, halo: true, color: colorOf(d) }); // the screen has a badge there
     }
   }
   return { P, k, c: c0, fit };
 }
 
 /** One calculator's result. calc null: the empty room, to draw on. */
-export const drawCoverage = (s, box, room, calc) => drawPlan(s, box, room, calc ? { [calc.kind]: calc } : {}, calc ? [CAMERAS.includes(calc.kind) ? 'camera' : calc.kind, 'area'] : []);
+export const drawCoverage = (s, box, room, calc) => drawPlan(s, box, room, calc ? { [calc.kind]: calc } : {}, calc ? [isCamera(calc.kind) ? 'camera' : baseOf(calc.kind), 'area'] : []);
 
 export function coverageSheet(room, calc, size = { w: 340, h: 260 }) {
   const s = new Sheet(size, 'Plan of the result');

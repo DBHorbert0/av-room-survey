@@ -1,21 +1,24 @@
 // The list beside the plan: what is selected, then a card for each kind of item. A card shows one line and an add button; open, it holds what is needed to manage that kind, with the numbers behind Details. Screen code.
-import { LAYERS, EXTRA_CAMERAS } from '../model/calc-inputs.js';
-import { setCalc, setInReport, setPlaced, setZone, setCeiling, setExtra, CEILING_ITEMS } from '../model/calcs.js';
+import { LAYERS } from '../model/calc-inputs.js';
+import { setCalc, setInReport, setPlaced, setZone, setCeiling, CEILING_ITEMS } from '../model/calcs.js';
+import { NAMES as KINDS, CAMERAS, CONTENTS, baseOf, isCamera, isDisplay, siblings, itemName } from '../model/kinds.js';
+import { displaysTogether, camerasTogether } from '../calculators/together.js';
+import { COMMON_DIAGONALS_IN } from '../calculators/display.js';
 import { ZONE_TYPES, SHAPES, zoneSize, zoneDims, resizeZone } from '../model/zones.js';
 import { TILES, ceilingGrid, offTile } from '../model/ceiling.js';
 import { calcText, zoomWords } from '../calculators/calc-text.js';
 import { SHOTS, zoomAngle, shotFrame, zoomFor } from '../calculators/shots.js';
 import { drawShot } from './shot-preview.js';
-import { COLORS, zoneLabel } from '../drawing/coverage.js';
+import { COLORS, colorOf, displayLayer, zoneLabel } from '../drawing/coverage.js';
 import { formatArea, formatFtIn } from '../model/units.js';
 import { calcForm } from './calcs.js';
-import { ITEM, CAMERAS, describe } from './workspace.js';
+import { ITEM, describe } from './workspace.js';
 
-const NAMES = { area: 'Areas', display: 'Display', speakers: 'Ceiling speakers', arrays: 'Ceiling mics', table: 'Table mics', camera: 'Cameras', tiles: 'Ceiling tiles' };
+const NAMES = { area: 'Areas', display: 'Displays', speakers: 'Ceiling speakers', arrays: 'Ceiling mics', table: 'Table mics', camera: 'Cameras', tiles: 'Ceiling tiles' };
 const METHODS = { ratio4: '4x', ratio6: '6x', ratio8: '8x', bdm: 'DISCAS text', adm: 'DISCAS pixels', desktop: 'Desktop', legrand: 'Legrand' };
 const EYE = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 20 20 4"/></svg>';
-const CAM = { camera: 'Room camera', vipcam: 'VIP camera', prescam: 'Presenter camera' }, AIM = { vipcam: 'vip', prescam: 'presenter' };
-const ADD = { area: 'Draw an area', speakers: 'Add ceiling speakers', arrays: 'Add ceiling mics', table: 'Add table mics' };
+const AIM = { vipcam: 'vip', prescam: 'presenter' };
+const ADD = { area: 'Draw an area', display: 'Add a display', speakers: 'Add ceiling speakers', arrays: 'Add ceiling mics', table: 'Add table mics' };
 const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** ws: the workspace's state and actions. */
@@ -31,31 +34,47 @@ export function planPanel(ui, ws) {
     const { sel } = st, { room } = ws.now();
     if (!sel.length) return '';
     const kinds = [...new Set(sel.map(x => x.kind))], lone = sel.length === 1 ? sel[0] : null, only = kinds.length === 1 ? kinds[0] : null, z = lone?.kind === 'zone' && ws.zoneOf(lone.i);
-    const words = { zone: 'area', display: 'display', far: 'farthest viewer', ...CAMERAS, ...ITEM }, gone = ws.removable().length, line = ws.movable().length;
+    const words = { zone: 'area', ...ITEM, ...Object.fromEntries(kinds.filter(k => !ITEM[k] && k !== 'zone').map(k => [k, /^far/.test(k) ? `farthest viewer${siblings(survey(), 'display').length > 1 ? ` of ${itemName(survey(), k.replace('far', 'display')).toLowerCase()}` : ''}` : itemName(survey(), k).replace(/^[A-Z](?=[a-z])/, x => x.toLowerCase())])) }, alike = ws.alike().length, gone = ws.removable().length, line = ws.movable().length;
     const title = z ? `${zoneLabel(z)} area` : lone ? words[only][0].toUpperCase() + words[only].slice(1) : `${sel.length} selected`;
-    const about = z ? `${describe(z)}, ${formatArea(zoneSize(z))}. ${ZONE_TYPES[z.type].about}` : lone ? '' : kinds.map(k => many(sel.filter(x => x.kind === k).length, words[k])).join(', ');
+    const about = z ? `${[...new Set([describe(z), formatArea(zoneSize(z))])].join(', ')}. ${ZONE_TYPES[z.type].about}` : lone ? '' : kinds.map(k => many(sel.filter(x => x.kind === k).length, words[k])).join(', ');
     return `<div class="calc picked"><h3>${esc(title)}</h3>${about ? `<p>${esc(about)}</p>` : ''}
       ${z ? `<div class="chips" role="group" aria-label="Kind of area">${Object.entries(ZONE_TYPES).map(([k, t]) => chip('retype', k, t.name, z.type === k, t.color)).join('')}</div>` : ''}
-      <div class="tools small">${z ? '<button id="p-edit">Name and size</button>' : ''}${gone ? `<button id="p-remove" class="danger">Remove${gone > 1 ? ` ${gone}` : ''}</button>` : ''}${room.ceiling && sel.some(x => CEILING_ITEMS.includes(x.kind) && offTile(room, ws.spots(x.kind)[x.i])) ? '<button id="p-tile">Center in tiles</button>' : ''}${only === 'far' && room.placed.far ? '<button id="p-far">Find farthest for me</button>' : ''}</div>
-      ${line > 1 ? `<div class="tools small"><button data-arrange="vertical">Align vertical</button><button data-arrange="horizontal">Align horizontal</button>${line > 2 ? '<button data-arrange="space">Space evenly</button>' : ''}</div>` : ''}</div>`;
+      <div class="tools small">${z ? `<button id="p-edit">${zoneDims(z) ? 'Name and size' : 'Name'}</button>` : ''}${z?.shape === 'group' ? '<button id="p-separate">Separate</button>' : ''}${alike ? `<button id="p-combine">Combine ${alike} areas</button>` : ''}${gone ? `<button id="p-remove" class="danger">Remove${gone > 1 ? ` ${gone}` : ''}</button>` : ''}${room.ceiling && sel.some(x => CEILING_ITEMS.includes(x.kind) && offTile(room, ws.spots(x.kind)[x.i])) ? '<button id="p-tile">Center in tiles</button>' : ''}${/^far/.test(only) && room.placed[only] ? '<button id="p-far">Find farthest for me</button>' : ''}</div>
+      ${sel.length > 1 && ws.followers().length ? `<div class="tools small"><button data-arrange="vertical">Align vertical</button><button data-arrange="horizontal">Align horizontal</button>${line > 2 ? '<button data-arrange="space">Space evenly</button>' : ''}</div>` : ''}</div>`;
   }
 
   const rows = t => `<dl>${t.rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
   const warn = t => (t.warnings.length ? `<ul class="bad">${t.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '');
   const inputs = (kind, text = 'Change inputs') => `<button data-inputs="${kind}">${text}</button>`;
   /** The numbers behind a result, closed until asked for. */
-  const details = (kind, t, open, more = '') => `<details data-more="${kind}"${open.has(kind) ? ' open' : ''}><summary>Details</summary>${t.error ? '' : `${rows(t)}${more}<ul>${t.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`}${EXTRA_CAMERAS.includes(kind) ? '' : print(kind, 'Print in the report')}</details>`;
+  const details = (kind, t, open, more = '') => `<details data-more="${kind}"${open.has(kind) ? ' open' : ''}><summary>Details</summary>${t.error ? '' : `${rows(t)}${more}<ul>${t.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`}${isCamera(kind) || isDisplay(kind) ? '' : print(kind, 'Print in the report')}</details>`;
   const problem = t => (t.error ? `<p class="bad">${esc(t.error)}</p>` : warn(t));
-  const slider = (id, text, words, min, max, step, value) => `<label class="field">${text}: <b id="${id}-text">${esc(words)}</b><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
+  const slider = (id, text, words, min, max, step, value) => `<label class="field">${text}: <b data-c="${id}-text">${esc(words)}</b><input type="range" data-c="${id}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
 
   function itemCard(kind, c, t, open) {
     const n = ws.spots(kind).length;
     return `${problem(t)}<div class="tools small"><button data-add="${kind}" aria-pressed="${st.tool === kind}">${st.tool === kind ? 'Done adding' : `Add ${ITEM[kind]}s`}</button>${n > 1 ? `<button data-all="${kind}">Select all ${n}</button>` : ''}${c.result?.placed ? `<button data-auto="${kind}">Automatic layout</button>` : ''}${inputs(kind)}</div>${details(kind, t, open)}`;
   }
-  function displayCard(c, t, open) {
-    return `${problem(t)}<div class="tools small">${inputs('display')}</div>${t.error ? '' : `<details data-more="others"${open.has('others') ? ' open' : ''}><summary>Compare sizing methods</summary>
-      <div class="chips" role="group" aria-label="Reach of this display"><span>Show how far this display reaches by</span>${c.result.reaches.map(r => chip('layer', r.key, `${METHODS[r.key]} ${formatFtIn(r.reach)}`, ws.on(r.key), COLORS[r.key])).join('')}</div>
-      <dl>${c.result.others.map(o => `<dt>${esc(o.name)}</dt><dd>${Math.round(o.diagonal / 0.0254)}" minimum${o.classIn ? `, ${o.classIn}" panel` : ', larger than a 110" panel'}</dd>`).join('')}</dl></details>`}${details('display', t, open)}`;
+  /** One display or camera, as a section that opens inside its card. */
+  const section = (kind, t, inner) => `<div class="item" data-k="${kind}"><button type="button" class="zone" data-item="${kind}" aria-expanded="${st.items.has(kind)}"><i style="background:${colorOf(kind)}"></i><span>${esc(itemName(survey(), kind))}${t.warnings?.length ? ' <em>!</em>' : ''}</span><small>${esc(t.error ? 'Needs input' : t.headline)}</small></button>${st.items.has(kind) ? `<div class="inner">${inner()}</div>` : ''}</div>`;
+  const percent = x => `${Math.floor(x * 100 + 0.5 * (x > 0.995))}%`;
+  const viewers = all => { const c = all.display; return c.area?.drawn ? 'viewers' : 'the room'; };
+  function displayCard(all, texts, open) {
+    const list = Object.keys(all).filter(isDisplay), done = list.filter(k => all[k].result), t = displaysTogether(done.map(k => all[k].result));
+    return `${list.length > 1 && t ? `<dl>${t.groups.map(g => `<dt>Content ${g.content}</dt><dd>${percent(g.share)} of ${viewers(all)} covered by ${done.filter(k => all[k].result.content === g.content).map(k => esc(itemName(survey(), k))).join(', ')}</dd>`).join('')}${t.groups.length > 1 ? `<dt>Every content</dt><dd>${percent(t.share)} of ${viewers(all)} can see each one somewhere</dd>` : ''}</dl>` : ''}
+      ${list.map(k => section(k, texts[k], () => displayParts(all, k, texts[k], open))).join('')}
+      <div class="tools small"><button data-more-of="display">Add a display</button>${print('display', 'Print in the report')}</div>`;
+  }
+  function displayParts(all, kind, t, open) {
+    const c = all[kind], r = c.result, v = c.values, several = Object.keys(all).filter(isDisplay).length > 1, cover = displayLayer('cover', kind);
+    const used = Object.keys(all).filter(isDisplay).map(k => all[k].values.content), letters = CONTENTS.slice(0, Math.min(CONTENTS.length, 2 + Math.max(...used.map(x => CONTENTS.indexOf(x)))));
+    const inch = r && Math.round(r.usedIn ?? r.chosen.diagonal / 0.0254), panel = v.tech === 'panel', at = panel ? COMMON_DIAGONALS_IN.findIndex(x => x >= inch) : inch, picked = c.from[panel ? 'panelIn' : 'diagonalIn'] === 'entered';
+    return `${problem(t)}${several ? `<div class="chips" role="group" aria-label="Content"><span>Content. Displays with the same letter are mirrored</span>${letters.map(x => chip('content', x, x, v.content === x)).join('')}</div>` : ''}
+      ${r ? `${slider('size', 'Size', `${inch}" diagonal${picked ? '' : ', the smallest that works'}`, panel ? 0 : 40, panel ? COMMON_DIAGONALS_IN.length - 1 : 400, 1, at < 0 ? COMMON_DIAGONALS_IN.length - 1 : at)}
+      <div class="chips">${chip('layer', cover, 'Show coverage', ws.on(cover), colorOf(kind))}<small>${percent(displaysTogether([r]).share)} of ${viewers(all)} covered by this one</small></div>` : ''}
+      <div class="tools small">${picked ? '<button data-fit>Smallest that works</button>' : ''}${inputs(kind)}${several ? `<button class="danger" data-drop="${kind}">Remove</button>` : ''}</div>${r ? `<details data-more="others ${kind}"${open.has(`others ${kind}`) ? ' open' : ''}><summary>Compare sizing methods</summary>
+      <div class="chips" role="group" aria-label="Reach of this display"><span>Show how far this display reaches by</span>${r.reaches.map(m => { const key = displayLayer(m.key, kind); return chip('layer', key, `${METHODS[m.key]} ${formatFtIn(m.reach)}`, ws.on(key), COLORS[m.key]); }).join('')}</div>
+      <dl>${r.others.map(o => `<dt>${esc(o.name)}</dt><dd>${Math.round(o.diagonal / 0.0254)}" minimum${o.classIn ? `, ${o.classIn}" panel` : ', larger than a 110" panel'}</dd>`).join('')}</dl></details>` : ''}${details(kind, t, open)}`;
   }
   // The zoom slider runs on a scale where each doubling takes the same distance, 0 to 1000.
   const zoomAt = (range, x) => range.most ** (x / 1000), zoomTo = (range, z) => Math.round(1000 * Math.log(z) / Math.log(range.most));
@@ -64,21 +83,26 @@ export function planPanel(ui, ws) {
     const { range, zoom, shots } = c.result, wide = c.from.hfov === 'survey', share = z => Math.log(z) / Math.log(range.most) * 100;
     const part = (from, to, cls, name) => (to / from > 1.001 ? `<i class="${cls}" style="width:${(share(to) - share(from)).toFixed(1)}%">${share(to) - share(from) > 17 ? name : ''}</i>` : '');
     return `<div class="chips" role="group" aria-label="Zoom to">${[['fit', 'Fit the area', wide], ...shots.map(x => [x.shot, SHOTS[x.shot].name, !wide && st.spot === 'far' && Math.abs(zoom / x.zoom - 1) < 0.01])].map(([k, t, on]) => chip('shot', k, t, on)).join('')}</div>
-      <canvas id="c-shot" role="img" aria-label="Preview of the picture sent to the far end"></canvas>
+      <canvas data-c="shot" role="img" aria-label="Preview of the picture sent to the far end"></canvas>
       <div class="chips" role="group" aria-label="Person shown">${chip('spot', 'far', `Farthest spot, ${formatFtIn(c.result.far)}`, st.spot === 'far')}${chip('spot', 'near', `Nearest, ${formatFtIn(c.result.near)}`, st.spot === 'near')}</div>
-      ${range.most > 1.001 ? `<label class="field">Zoom: <b id="c-zoom-text">${esc(zoomWords(range, zoom))}</b><input type="range" id="c-zoom" min="0" max="1000" step="1" value="${zoomTo(range, zoom)}"></label>
+      ${range.most > 1.001 ? `<label class="field">Zoom: <b data-c="zoom-text">${esc(zoomWords(range, zoom))}</b><input type="range" data-c="zoom" min="0" max="1000" step="1" value="${zoomTo(range, zoom)}"></label>
       <div class="zones" aria-hidden="true">${part(1, range.optical, 'opt', 'Optical')}${part(range.optical, range.clean, 'dig', 'Digital')}${part(range.clean, range.most, 'soft', 'Soft')}</div>` : '<p>This camera has no zoom.</p>'}`;
   }
-  /** The room camera and any extra ones, with the controls of the one picked. */
+  /** Every camera, with its controls in a section of its own. */
   function cameraCard(room, all, texts, open) {
-    const extra = EXTRA_CAMERAS.filter(k => all[k]), kind = st.cam, c = all[kind], t = texts[kind], v = c.values, own = kind !== 'camera', needs = own && !room.zones.some(z => z.type === AIM[kind]);
-    const list = extra.length ? ['camera', ...extra].map(k => `<button type="button" class="zone" data-cam="${k}" aria-pressed="${k === kind}"><i style="background:${COLORS[k]}"></i><span>${CAM[k]}</span><small>${texts[k].error ? 'Needs input' : esc(texts[k].headline)}</small></button>`).join('') : '';
-    const fov = c.result?.hfov ?? 60, tools = `${needs ? `<button data-draw="${AIM[kind]}">Draw a ${ZONE_TYPES[AIM[kind]].name === 'VIP' ? 'VIP' : ZONE_TYPES[AIM[kind]].name.toLowerCase()} area</button>` : ''}${inputs(kind, own ? 'Camera specs' : undefined)}${own ? `<button class="danger" data-drop="${kind}">Remove</button>` : ''}`;
-    return `${list}<div class="tools small">${EXTRA_CAMERAS.filter(k => !all[k]).map(k => `<button data-camera="${k}">Add ${CAMERAS[k]}</button>`).join('')}</div>
-      ${problem(t)}${t.error ? '' : `${own ? '' : `<div class="chips" role="group" aria-label="Camera position">${chip('mount', 'above', 'Above display', v.mount === 'above')}${chip('mount', 'below', 'Below display', v.mount === 'below')}</div>`}
-        ${own ? shotView(c) : slider('c-fov', 'Horizontal field of view', `${fov} degrees`, 30, 140, 5, fov)}
-        ${slider('c-high', own || !c.result.link ? 'Lens height' : c.result.link === 'above' ? 'Bottom of the display, the camera follows' : 'Lens height, the display follows', formatFtIn(high(c)), 12, own ? 144 : 96, 1, Math.round(high(c) / 0.0254))}`}
-      <div class="tools small">${tools}</div>${details(kind, t, open)}`;
+    const list = Object.keys(all).filter(isCamera), rooms = list.filter(k => baseOf(k) === 'camera' && all[k].result), t = rooms.length > 1 && camerasTogether(rooms.map(k => all[k].result));
+    const lost = Object.entries(AIM).flatMap(([base, type]) => { const team = list.filter(k => baseOf(k) === base); return team.length ? room.zones.filter(z => z.type === type && !team.some(k => all[k].result?.zones.some(x => x.id === z.id))) : []; });
+    return `${t ? `<dl><dt>Room cameras</dt><dd>${percent(t.share)} of the area in view of at least one</dd></dl>` : ''}${lost.length ? `<ul class="bad">${lost.map(z => `<li>No camera is aimed at ${esc(zoneLabel(z))}.</li>`).join('')}</ul>` : ''}
+      ${list.map(k => section(k, texts[k], () => cameraParts(room, all[k], k, texts[k], open))).join('')}
+      <div class="chips" role="group" aria-label="Add a camera"><span>Add a camera</span>${CAMERAS.map(k => chip('more-of', k, KINDS[k].replace(' camera', ''), false)).join('')}</div><div class="tools small">${print('camera', 'Print in the report')}</div>`;
+  }
+  function cameraParts(room, c, kind, t, open) {
+    const v = c.values, base = baseOf(kind), own = base !== 'camera', zones = room.zones.filter(z => z.type === AIM[base]), fov = c.result?.hfov;
+    const aims = zones.length > 1 ? `<div class="chips" role="group" aria-label="Aim at"><span>Aim at${v.aim ? '' : `, now ${esc((c.result?.zones ?? []).map(zoneLabel).join(' and '))}`}</span>${chip('aim', '', 'Automatic', !v.aim)}${zones.map(z => chip('aim', z.id, zoneLabel(z), v.aim === z.id)).join('')}${chip('aim', 'all', 'All', v.aim === 'all')}</div>` : '';
+    return `${problem(t)}${aims}${t.error ? '' : `${own || !(c.result.link || kind === 'camera') ? '' : `<div class="chips" role="group" aria-label="Camera position">${chip('mount', 'above', 'Above display', v.mount === 'above')}${chip('mount', 'below', 'Below display', v.mount === 'below')}</div>`}
+        ${own ? shotView(c) : slider('fov', 'Horizontal field of view', `${fov} degrees`, 30, 140, 5, fov)}
+        ${slider('high', own || !c.result.link ? 'Lens height' : c.result.link === 'above' ? 'Bottom of the display, the camera follows' : 'Lens height, the display follows', formatFtIn(high(c)), 12, own ? 144 : 96, 1, Math.round(high(c) / 0.0254))}`}
+      <div class="tools small">${own && !zones.length ? `<button data-draw="${AIM[base]}">Draw a ${AIM[base] === 'vip' ? 'VIP' : 'presenter'} area</button>` : ''}${inputs(kind, own ? 'Camera specs' : undefined)}${ws.canRemove(kind) ? `<button class="danger" data-drop="${kind}">Remove</button>` : ''}</div>${details(kind, t, open)}`;
   }
   function areaCard(room) {
     const drawing = st.tool === 'area';
@@ -99,35 +123,43 @@ export function planPanel(ui, ws) {
   function draw() {
     const box = $('calcs'), { room, all } = ws.now(), open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.more));
     if (!room.walls.length) { box.innerHTML = '<p>Add walls to the room first.</p>'; return; }
-    if (!all[st.cam]) st.cam = 'camera';
-    const picked = st.sel.find(x => CAMERAS[x.kind]); if (picked) st.cam = picked.kind;
-    const texts = Object.fromEntries(Object.keys(all).map(k => [k, calcText(all[k])])), cams = Object.keys(CAMERAS).filter(k => all[k]);
+    // Picking a display or camera on the plan opens its section, once, if its card is open.
+    const lone = st.sel.length === 1 ? st.sel[0].kind : null;
+    if (lone !== st.last && lone && ((isCamera(lone) && st.open.has('camera')) || (isDisplay(lone) && st.open.has('display')))) st.items.add(lone);
+    st.last = lone;
+    const texts = Object.fromEntries(Object.keys(all).map(k => [k, calcText(all[k])])), cams = Object.keys(all).filter(isCamera), screens = Object.keys(all).filter(isDisplay), group = k => (k === 'camera' ? cams : k === 'display' ? screens : [k]);
     const on = k => ws.on(k) && (k !== 'tiles' || !!room.ceiling);
-    const line = k => (k === 'area' ? (room.zones.length ? many(room.zones.length, 'area') : 'None drawn') : k === 'tiles' ? (room.ceiling ? TILES[room.ceiling.tile] : 'No grid') : k === 'camera' && cams.length > 1 ? many(cams.length, 'camera') : texts[k].error ? 'Needs input' : `${texts[k].headline}${all[k].result.placed ? ', placed by hand' : ''}`);
-    const card = k => (k === 'area' ? areaCard(room) : k === 'tiles' ? tileCard(room, open) : k === 'camera' ? cameraCard(room, all, texts, open) : k === 'display' ? displayCard(all[k], texts[k], open) : itemCard(k, all[k], texts[k], open));
-    box.innerHTML = `${selected()}<div class="layers"><div class="tools small"><button id="p-show">Show all</button><button id="p-hide">Hide all</button></div>
-      ${LAYERS.map(k => { const notes = (k === 'camera' ? cams : [k]).reduce((n, x) => n + (texts[x]?.warnings?.length ?? 0), 0), name = NAMES[k].toLowerCase(), adding = st.tool === k; return `<div class="layer"><div class="head"><button type="button" class="eye" data-layer="${k}" aria-pressed="${on(k)}" aria-label="Show ${name} on the plan">${EYE}</button>
-        <button type="button" class="open" data-open="${k}" aria-expanded="${st.open === k}"><i style="background:${COLORS[k]}"></i><span><b>${NAMES[k]}</b><small>${esc(line(k))}${notes ? ` <em>${many(notes, 'warning')}</em>` : ''}</small></span></button>${ADD[k] ? `<button type="button" class="plus" data-add="${k}" aria-pressed="${adding}" aria-label="${adding ? 'Done adding' : ADD[k]}">${adding ? 'Done' : '+'}</button>` : ''}</div>
-        ${st.open === k ? `<div class="calc">${card(k)}</div>` : ''}</div>`; }).join('')}</div>
+    const line = k => (k === 'area' ? (room.zones.length ? many(room.zones.length, 'area') : 'None drawn') : k === 'tiles' ? (room.ceiling ? TILES[room.ceiling.tile] : 'No grid') : k === 'camera' && cams.length > 1 ? many(cams.length, 'camera') : k === 'display' && screens.length > 1 ? many(screens.length, 'display') : texts[k].error ? 'Needs input' : `${texts[k].headline}${all[k].result.placed ? ', placed by hand' : ''}`);
+    const card = k => (k === 'area' ? areaCard(room) : k === 'tiles' ? tileCard(room, open) : k === 'camera' ? cameraCard(room, all, texts, open) : k === 'display' ? displayCard(all, texts, open) : itemCard(k, all[k], texts[k], open));
+    box.innerHTML = `${selected()}<div class="layers"><div class="tools small"><button id="p-show">Show all</button><button id="p-hide">Hide all</button><button id="p-expand">Expand all</button><button id="p-collapse">Collapse all</button></div>
+      ${LAYERS.map(k => { const notes = group(k).reduce((n, x) => n + (texts[x]?.warnings?.length ?? 0), 0), name = NAMES[k].toLowerCase(), adding = st.tool === k; return `<div class="layer"><div class="head"><button type="button" class="eye" data-layer="${k}" aria-pressed="${on(k)}" aria-label="Show ${name} on the plan">${EYE}</button>
+        <button type="button" class="open" data-open="${k}" aria-expanded="${st.open.has(k)}"><i style="background:${COLORS[k]}"></i><span><b>${NAMES[k]}</b><small>${esc(line(k))}${notes ? ` <em>${many(notes, 'warning')}</em>` : ''}</small></span></button>${ADD[k] ? `<button type="button" class="plus" data-add="${k}" aria-pressed="${adding}" aria-label="${adding ? 'Done adding' : ADD[k]}">${adding ? 'Done' : '+'}</button>` : ''}</div>
+        ${st.open.has(k) ? `<div class="calc">${card(k)}</div>` : ''}</div>`; }).join('')}</div>
       <div class="tools small">${print('plan', 'Print this plan in the report, with what is showing')}</div>`;
     const click = (id, fn) => { if ($(id)) $(id).onclick = fn; }, each = (attr, fn) => box.querySelectorAll(`[data-${attr}]`).forEach(b => { b.onclick = () => fn(b.getAttribute(`data-${attr}`), b); });
     const need = k => k === 'tiles' && !room.ceiling;
-    const flip = k => { if (need(k)) { st.open = k; draw(); } else ws.setShown(ws.on(k) ? ws.shown().filter(x => x !== k) : [...ws.shown(), k]); };
+    const flip = k => { if (need(k)) { st.open.add(k); draw(); } else ws.setShown(ws.on(k) ? ws.shown().filter(x => x !== k) : [...ws.shown(), k]); };
     const start = tool => ws.setTool(st.tool === tool ? 'select' : tool);
     each('layer', flip);
     // Opening a kind also shows it: its numbers mean little without the drawing.
-    each('open', k => { st.open = st.open === k ? null : k; if (st.open && !on(k) && !need(k)) flip(k); else draw(); });
+    each('open', k => {
+      if (st.open.delete(k)) return draw();
+      st.open.add(k); if (group(k).length === 1) st.items.add(group(k)[0]); // the only one needs no extra tap
+      if (!on(k) && !need(k)) flip(k); else draw();
+    });
+    each('item', k => { if (!st.items.delete(k)) st.items.add(k); draw(); });
+    click('p-expand', () => { LAYERS.forEach(k => st.open.add(k)); [...cams, ...screens].forEach(k => st.items.add(k)); draw(); }); click('p-collapse', () => { st.open.clear(); st.items.clear(); draw(); });
     click('p-show', () => ws.setShown([...new Set([...ws.shown(), ...LAYERS.filter(k => k !== 'tiles')])])); click('p-hide', () => ws.setShown([]));
     box.querySelectorAll('[data-print]').forEach(b => { b.onchange = () => change(setInReport(survey(), b.dataset.print, b.checked)); });
     click('p-remove', ws.remove); click('p-tile', ws.centerInTiles);
     each('arrange', ws.arrange);
-    each('add', k => { if (k === 'area') st.open = 'area'; start(k); });
+    each('add', k => { if (k === 'display') return ws.addMore(k); if (k === 'area') st.open.add('area'); start(k); }); each('more-of', ws.addMore);
+    click('p-combine', ws.combine); click('p-separate', ws.separate);
     each('all', kind => { const all = ws.spots(kind).map((_, i) => ({ kind, i })); if (!ws.on(kind)) flip(kind); ws.select(all); });
-    each('draw', type => { if (st.tool === 'area' && st.type === type) return ws.setTool('select'); st.type = type; st.open = 'area'; ws.setTool('area'); });
+    each('draw', type => { if (st.tool === 'area' && st.type === type) return ws.setTool('select'); st.type = type; st.open.add('area'); ws.setTool('area'); });
     each('shape', shape => { st.shape = shape; ws.refresh(); });
-    each('cam', kind => { st.cam = kind; st.sel = []; ws.refresh(); }); each('camera', ws.addCamera);
-    each('drop', kind => { st.cam = 'camera'; st.sel = []; change(setExtra(survey(), kind, false), 'Removed. Undo brings it back.'); });
-    click('p-far', () => change(setPlaced(survey(), room, 'far', null)));
+    each('drop', ws.drop);
+    click('p-far', () => change(setPlaced(survey(), room, st.sel[0].kind, null)));
     each('retype', type => { st.type = type; change(setZone(survey(), room, st.sel[0].i, { type })); });
     click('p-edit', () => editZone(ws.zoneOf(st.sel[0].i), room));
     each('zone', id => ws.select([{ kind: 'zone', i: id }]));
@@ -135,31 +167,45 @@ export function planPanel(ui, ws) {
     click('p-grid', () => start('tiles')); click('p-center', () => change(setCeiling(survey(), room, { edge: null }))); click('p-edge', () => editEdges(room));
     each('inputs', kind => form.inputs(kind));
     each('auto', kind => change(setPlaced(survey(), room, kind, null), 'Back to the automatic layout. Undo brings your placement back.'));
-    each('mount', m => change(setCalc(survey(), 'camera', { mount: m === 'above' ? null : 'below', height: null })));
-    if ($('c-shot')) {
-      const { values: v, result: r } = all[st.cam], frame = z => drawShot($('c-shot'), { range: r.range, zoom: z, distance: r[st.spot], headTop: v.headTop, lens: v.height, shot: r.shots[0].shot, standing: st.cam === 'prescam' });
-      const go = z => change(setCalc(survey(), st.cam, { hfov: z == null ? null : +zoomAngle(r.range, Math.max(1, Math.min(r.range.most, z))).toFixed(3) }));
+    box.querySelectorAll('.item').forEach(el => { if (el.querySelector('.inner')) wire(el, el.dataset.k, all[el.dataset.k]); });
+  }
+  /** Connects the controls inside one display's or camera's section. */
+  function wire(el, kind, c) {
+    const part = name => el.querySelector(`[data-c="${name}"]`), each = (attr, fn) => el.querySelectorAll(`[data-${attr}]`).forEach(b => { b.onclick = () => fn(b.getAttribute(`data-${attr}`)); });
+    const set = changes => change(setCalc(survey(), kind, changes)), { values: v, result: r } = c;
+    each('content', x => set({ content: x === 'A' ? null : x })); each('aim', x => set({ aim: x || null }));
+    each('mount', m => set({ mount: m === 'above' ? null : 'below', height: null }));
+    if (part('size')) {
+      const panel = v.tech === 'panel', inch = e => (panel ? COMMON_DIAGONALS_IN[e.target.value] : +e.target.value), key = panel ? 'panelIn' : 'diagonalIn';
+      part('size').oninput = e => { part('size-text').textContent = `${inch(e)}" diagonal`; }; part('size').onchange = e => set({ [key]: inch(e) });
+      each('fit', () => set({ [key]: null }));
+    }
+    if (part('shot')) {
+      const frame = z => drawShot(part('shot'), { range: r.range, zoom: z, distance: r[st.spot], headTop: v.headTop, lens: v.height, shot: r.shots[0].shot, standing: baseOf(kind) === 'prescam' });
+      const go = z => set({ hfov: z == null ? null : +zoomAngle(r.range, Math.max(1, Math.min(r.range.most, z))).toFixed(3) });
       frame(r.zoom);
       each('spot', k => { st.spot = k; draw(); });
       each('shot', k => { if (k === 'fit') return go(null); const f = shotFrame(k, v.headTop); go(zoomFor(r.range, f.width, Math.hypot(r[st.spot], (f.top + f.bottom) / 2 - v.height))); });
-      if ($('c-zoom')) {
-        $('c-zoom').oninput = e => { const z = zoomAt(r.range, +e.target.value); $('c-zoom-text').textContent = zoomWords(r.range, z); frame(z); };
-        $('c-zoom').onchange = e => go(zoomAt(r.range, +e.target.value));
+      if (part('zoom')) {
+        part('zoom').oninput = e => { const z = zoomAt(r.range, +e.target.value); part('zoom-text').textContent = zoomWords(r.range, z); frame(z); };
+        part('zoom').onchange = e => go(zoomAt(r.range, +e.target.value));
       }
     }
-    if ($('c-high')) {
-      if ($('c-fov')) $('c-fov').oninput = e => { $('c-fov-text').textContent = `${e.target.value} degrees`; };
-      if ($('c-fov')) $('c-fov').onchange = e => change(setCalc(survey(), 'camera', { hfov: +e.target.value === 80 ? null : +e.target.value }));
-      const [kind, key] = all[st.cam].result.link === 'above' ? ['display', 'imageBottom'] : [st.cam, 'height'];
-      $('c-high').oninput = e => { $('c-high-text').textContent = formatFtIn(e.target.value * 0.0254); };
-      $('c-high').onchange = e => change(setCalc(survey(), kind, { [key]: e.target.value * 0.0254 }));
+    if (part('fov')) {
+      part('fov').oninput = e => { part('fov-text').textContent = `${e.target.value} degrees`; };
+      part('fov').onchange = e => set({ hfov: +e.target.value === 80 ? null : +e.target.value });
+    }
+    if (part('high')) { // the camera above a display has no height of its own to set: the display's sets it
+      const [to, key] = r.link === 'above' ? [r.holds, 'imageBottom'] : [kind, 'height'];
+      part('high').oninput = e => { part('high-text').textContent = formatFtIn(e.target.value * 0.0254); };
+      part('high').onchange = e => change(setCalc(survey(), to, { [key]: e.target.value * 0.0254 }));
     }
   }
 
   function editZone(z, room) {
     const dims = zoneDims(z), labels = z.shape === 'circle' ? ['Diameter'] : z.shape === 'square' ? ['Side'] : ['Width across the plan', 'Depth down the plan'];
     dialog(`<h2>${esc(ZONE_TYPES[z.type].name)} area</h2><label class="field">Name, if it needs one<input id="z-name" value="${esc(z.name)}"></label>
-      ${dims ? labels.map((t, i) => lengthBoxes(`z-${i}`, t, dims[i])).join('') : '<p>A free-drawn area keeps its shape. Draw it again to change its size.</p>'}${actions()}`, () => {
+      ${dims ? labels.map((t, i) => lengthBoxes(`z-${i}`, t, dims[i])).join('') : `<p>${z.shape === 'group' ? 'Combined areas keep their size. Separate them to change it.' : 'A free-drawn area keeps its shape. Draw it again to change its size.'}</p>`}${actions()}`, () => {
       let to = dims && labels.map((t, i) => { const m = readOr(`z-${i}`, `the ${t.split(' ')[0].toLowerCase()}`); return Math.abs(m - dims[i]) < 0.0017 ? dims[i] : m; });
       if (to && z.shape === 'square') to = [to[0], to[0]];
       change(setZone(survey(), room, z.id, { name: $('z-name').value.trim(), ...(to?.some((m, i) => m !== dims[i]) ? resizeZone(z, to) : {}) }));

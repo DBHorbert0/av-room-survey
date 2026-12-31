@@ -5,7 +5,7 @@ import { valueOf } from './dimension.js';
 import { wallEnds, findGap, STUB } from './survey.js';
 import { sub, len, follow, solveCorners, traceOutline } from './geometry.js';
 import { formatFtIn } from './units.js';
-import { zoneOutline } from './zones.js';
+import { zoneOutline, ZONE_TYPES } from './zones.js';
 
 /**
  * -> { walls, objects, zones (areas drawn, each with an outline), loops, closed, edges, floorArea, ceilingHeight, bounds, warnings }
@@ -80,9 +80,15 @@ export function resolveRoom(survey) {
   else if (loose.length) warnings.push(`Not part of the room outline: wall ${loose.map(w => w.label).join(', ')}.`);
   const xs = walls.flatMap(w => [w.a[0], w.b[0]]), zs = walls.flatMap(w => [w.a[1], w.b[1]]);
   return {
-    walls, objects, loops, closed, zones: (survey.calcs?.zones ?? []).map(z => { const at = { ...z, points: z.points.map(p => follow(p, ends, walls)) }; return { ...at, outline: zoneOutline(at) }; }), ceiling: survey.calcs?.ceiling ?? null,
+    walls, objects, loops, closed, zones: tagged(survey.calcs?.zones ?? []).map(z => { const at = { ...z, points: z.points.map(p => follow(p, ends, walls)) }; return { ...at, outline: zoneOutline(at) }; }), ceiling: survey.calcs?.ceiling ?? null,
     placed: Object.fromEntries(Object.entries(survey.calcs?.placed ?? {}).map(([k, list]) => [k, list.map(p => follow(p, ends, walls))])), edges: loops.flatMap(l => l.edges), ceilingHeight: ceiling, warnings,
     floorArea: closed ? loops.reduce((s, l) => s + l.area, 0) : null,
     bounds: walls.length ? { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) } : null,
   };
+}
+
+/** Numbers areas of one kind that have no name, when there are several: VIP 1, VIP 2. */
+function tagged(zones) {
+  const plain = type => zones.filter(z => z.type === type && !z.name);
+  return zones.map(z => (z.name || plain(z.type).length < 2 ? z : { ...z, tag: `${ZONE_TYPES[z.type].name} ${plain(z.type).indexOf(z) + 1}` }));
 }

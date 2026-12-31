@@ -1,5 +1,5 @@
 // The form for one calculator's inputs. Screen code.
-import { CALC_INPUTS } from '../model/calc-inputs.js';
+import { inputsOf } from '../model/calc-inputs.js';
 import { setCalc } from '../model/calcs.js';
 import { runCalc } from '../calculators/survey-calcs.js';
 import { calcText } from '../calculators/calc-text.js';
@@ -12,7 +12,7 @@ export function calcForm(ui) {
   /** draft: what was picked when a choice changes which inputs apply. */
   function inputs(kind, draft) {
     const s = survey(), own = draft ?? s.calcs?.[kind] ?? {}, c = runCalc(draft ? setCalc(s, kind, draft) : s, room(), kind), v = c.values;
-    const shown = CALC_INPUTS[kind].filter(i => !i.when || i.when(v));
+    const shown = inputsOf(kind).filter(i => !i.hidden && (!i.when || i.when(v)));
     const more = shown.filter(i => i.advanced);
     const hint = i => (i.auto ? (own[i.key] == null ? (c.why[i.key] ? `Worked out for you: ${c.why[i.key]}.` : 'Not in the survey.') : 'Entered by you. Empty it to have it worked out.') : '');
     const field = i => {
@@ -42,9 +42,9 @@ export function calcForm(ui) {
       }
       return next;
     };
-    dialog(`<h2>${esc(calcText({ kind, error: 'x' }).title)}</h2>${shown.filter(i => !i.advanced).map(field).join('')}${more.length ? `<details${more.some(i => own[i.key] != null) ? ' open' : ''}><summary>Advanced</summary>${more.map(field).join('')}</details>` : ''}<button type="button" id="k-reset">Reset to defaults</button>${actions()}`,
+    dialog(`<h2>${esc(calcText({ kind, name: c.name, error: 'x' }).title)}</h2>${shown.filter(i => !i.advanced).map(field).join('')}${more.length ? `<details${more.some(i => own[i.key] != null) ? ' open' : ''}><summary>Advanced</summary>${more.map(field).join('')}</details>` : ''}<button type="button" id="k-reset">Reset to defaults</button>${actions()}`,
       () => change(setCalc(survey(), kind, read())));
-    $('k-reset').onclick = () => inputs(kind, Object.fromEntries(CALC_INPUTS[kind].map(i => [i.key, null])));
+    $('k-reset').onclick = () => inputs(kind, Object.fromEntries(inputsOf(kind).filter(i => !i.hidden).map(i => [i.key, null])));
     const again = part => { try { inputs(kind, { ...read(), ...part }); } catch (x) { $('error').textContent = x.message; } };
     for (const k of ['method', 'tech', 'which']) if ($(`k-${k}`)) $(`k-${k}`).onchange = () => again(k === 'tech' ? { diagonalIn: null } : {});
     if ($('k-wallId')) $('k-wallId').onchange = () => again({ along: null });

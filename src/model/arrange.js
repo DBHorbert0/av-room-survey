@@ -3,11 +3,14 @@ import { planFrame } from './snap.js';
 
 const SAME = 0.15; // closer than this counts as one row or column
 
-/** direction: 'vertical' puts the points on one line down the page, 'horizontal' on one across it. null when two would land together. */
-export function alignPoints(points, direction, walls) {
-  const f = planFrame(walls), k = direction === 'vertical' ? 0 : 1, q = points.map(f.to), v = q.map(p => p[k]), mid = (Math.min(...v) + Math.max(...v)) / 2, rest = q.map(p => p[1 - k]).sort((a, b) => a - b);
+/**
+ * Puts the points on one line with the anchor, which stays: 'vertical' runs down the page, 'horizontal' across it.
+ * solid: whether the anchor takes up a place on that line itself. null when two would land together.
+ */
+export function alignPoints(points, direction, walls, anchor, solid = true) {
+  const f = planFrame(walls), k = direction === 'vertical' ? 0 : 1, line = f.to(anchor)[k], q = points.map(f.to), rest = [...q, ...(solid ? [f.to(anchor)] : [])].map(p => p[1 - k]).sort((a, b) => a - b);
   if (rest.some((x, i) => i && x - rest[i - 1] < SAME)) return null;
-  return q.map(p => f.from(k ? [p[0], mid] : [mid, p[1]]));
+  return q.map(p => f.from(k ? [p[0], line] : [line, p[1]]));
 }
 
 /** Groups values that sit on the same row or column. -> group number for each value, and each group's place */

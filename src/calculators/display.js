@@ -129,3 +129,22 @@ export function sizeDisplay({
     warnings,
   };
 }
+
+/** Can someone at p on the plan read this display? Within reach by its own method, in front of it, and inside the side angle checkSeats uses. */
+export function inView(r, p) {
+  const d = [p[0] - r.center[0], p[1] - r.center[1]], side = d[0] * r.wall.u[0] + d[1] * r.wall.u[1], out = -(d[0] * r.wall.out[0] + d[1] * r.wall.out[1]);
+  if (out < 0.01 || horizontalViewingAngle({ imageWidth: r.chosen.width, distance: out, offset: side }) > DEFAULTS.maxHorizontalAngle + 0.01) return false;
+  return (r.mode === 'legrand' ? out : Math.hypot(side, out)) <= r.farthestForChosen * 1.01 + 0.02;
+}
+/** The outline of where it can be read, as plan points from the display outward. to(p, d): how far the room goes from p in direction d. */
+export function viewOutline(r, to) {
+  const at = (x, t) => [0, 1].map(k => r.center[k] + r.wall.u[k] * x - r.wall.out[k] * t), T = Math.tan(DEFAULTS.maxHorizontalAngle * Math.PI / 180), reach = r.farthestForChosen;
+  // The two side limits meet in front of the display, half its width out along the 60 degree lines.
+  const tip = r.chosen.width / 2 / T, from = at(0, tip), out = [from];
+  for (let a = -DEFAULTS.maxHorizontalAngle; a <= DEFAULTS.maxHorizontalAngle; a += 2) {
+    const c = Math.cos(a * Math.PI / 180), n = Math.sin(a * Math.PI / 180), d = [0, 1].map(k => r.wall.u[k] * n - r.wall.out[k] * c);
+    const far = r.mode === 'legrand' ? (reach - tip) / c : -tip * c + Math.sqrt(Math.max(0, reach ** 2 - (tip * n) ** 2));
+    if (reach > tip) { const t = Math.min(far, to(from, d)); out.push([from[0] + d[0] * t, from[1] + d[1] * t]); }
+  }
+  return out;
+}

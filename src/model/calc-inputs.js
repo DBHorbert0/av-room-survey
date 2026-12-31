@@ -3,23 +3,24 @@
 // auto: used when empty, read from the survey. default: a starting value, in meters for lengths. type 'number' keeps its own unit.
 import { zoneProblem } from './zones.js';
 import { ceilingProblem } from './ceiling.js';
+import { baseOf, validItem, CONTENTS } from './kinds.js';
 const FT = 0.3048;
 const area = { key: 'whole', type: 'choice', label: 'Area to use', options: [[false, 'The areas drawn on the plan'], [true, 'The whole room']], default: false };
 const only = (key, value) => v => v[key] === value;
 
 // Items that can be placed on the plan by hand. far is the farthest viewer, a single point.
-export const PLACED = ['speakers', 'arrays', 'table', 'far'];
+// Each further display has its own: far2, far3.
+const placeable = k => /^(speakers|arrays|table|far([2-9]|1[0-2])?)$/.test(k);
 // What the overall plan can show. The methods are drawn as how far the display in use reaches.
 export const LAYERS = ['area', 'display', 'speakers', 'arrays', 'table', 'camera', 'tiles'];
 export const METHOD_LAYERS = ['ratio4', 'ratio6', 'ratio8', 'bdm', 'adm', 'desktop', 'legrand'];
 export const REPORT_KEYS = ['plan', 'display', 'speakers', 'arrays', 'table', 'camera'];
 
-// Cameras someone can add besides the room camera, each aimed at its own kind of area.
-export const EXTRA_CAMERAS = ['vipcam', 'prescam'];
 const PIXELS = { key: 'pixels', type: 'choice', label: 'Picture sent to the far end', default: 1920, options: [[1280, '720p'], [1920, '1080p'], [3840, '4K']] };
 const TILT = { key: 'tilt', type: 'choice', label: 'Tilt', default: 'auto', advanced: true, options: [['auto', 'Best tilt, worked out for me'], ...Array.from({ length: 23 }, (_, i) => 10 - i * 2.5).map(t => [t, t ? `${Math.abs(t)} degrees ${t > 0 ? 'up' : 'down'}` : 'Level'])] };
 const pan = start => ({ key: 'pan', type: 'choice', label: 'Aim', default: start, advanced: true, options: [['auto', 'At the middle of the area'], [0, 'Straight out from the wall'], ...[10, 20, 30, 40, 50, 60].flatMap(p => [[-p, `${p} degrees toward the left corner`], [p, `${p} degrees toward the right corner`]])] });
 const extraCamera = (headTop, low) => [
+  { key: 'aim', type: 'text', hidden: true }, // the id of the area to aim at, 'all', or empty to share the areas out
   { key: 'wide', type: 'number', label: 'Widest horizontal view', unit: 'degrees', min: 10, max: 160, default: 72.5 },
   { key: 'optical', type: 'number', label: 'Optical zoom, 1 for a fixed lens', unit: 'x', min: 1, max: 60, default: 12 },
   { key: 'sensor', type: 'choice', label: 'Camera sensor', default: 1920, options: [[1920, '1080p'], [3840, '4K']] },
@@ -35,6 +36,7 @@ const extraCamera = (headTop, low) => [
 
 export const CALC_INPUTS = {
   display: [
+    { key: 'content', type: 'choice', hidden: true, default: 'A', options: CONTENTS.map(x => [x, `Content ${x}`]) }, // displays with the same letter mirror each other
     { key: 'tech', type: 'choice', label: 'Display type', default: 'panel', options: [['panel', 'Flat panel'], ['projector', 'Projector and screen'], ['dvled', 'Direct view LED (dvLED)']] },
     { key: 'method', type: 'choice', label: 'Sizing method', default: 'ratio', options: [['ratio', '4/6/8 rule (by use)'], ['bdm', 'DISCAS basic (text height)'], ['adm', 'DISCAS analytical (pixel detail)'], ['desktop', 'Desktop equivalent'], ['legrand', 'Legrand (half the room depth)']] },
     { key: 'ratio', type: 'choice', label: 'What it is used for', default: 6, options: [[8, 'Passive: video, large slides (8x)'], [6, 'Basic: meetings, presentations (6x)'], [4, 'Analytical: drawings, spreadsheets (4x)']], when: only('method', 'ratio') },
@@ -100,6 +102,8 @@ export const CALC_INPUTS = {
   prescam: extraCamera(6, 3), // standing, waist up
 };
 
+export const inputsOf = kind => CALC_INPUTS[baseOf(kind)];
+
 /** Says what is wrong with a file's calculator settings, or null. */
 export function calcProblem(c, walls) {
   if (c == null) return null;
@@ -112,18 +116,18 @@ export function calcProblem(c, walls) {
   }
   delete c.layers; // every plan starts empty since av-survey-14
   if (c.shown?.includes?.('tiles')) c.ceiling ??= { tile: '2x2' }; // shown before a grid had to be added
-  if (c.extra != null && !(Array.isArray(c.extra) && c.extra.every(k => EXTRA_CAMERAS.includes(k)))) return 'cameras';
+  if (c.extra != null && !(Array.isArray(c.extra) && c.extra.every(validItem) && new Set(c.extra).size === c.extra.length)) return 'displays and cameras';
   const wrong = (c.zones != null && zoneProblem(c.zones)) || ceilingProblem(c.ceiling);
   if (wrong) return wrong;
   if (c.report != null && !(Array.isArray(c.report) && c.report.every(k => REPORT_KEYS.includes(k)))) return 'calculator list';
   if (c.shown != null && !(Array.isArray(c.shown) && c.shown.every(k => typeof k === 'string'))) return 'plan layers';
   if (c.placed != null) {
     if (typeof c.placed !== 'object' || Array.isArray(c.placed)) return 'placed items';
-    for (const [k, list] of Object.entries(c.placed)) if (!PLACED.includes(k) || !Array.isArray(list) || !list.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) return 'placed items';
+    for (const [k, list] of Object.entries(c.placed)) if (!placeable(k) || !Array.isArray(list) || !list.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) return 'placed items';
   }
   if (c.display?.method === 'angle') delete c.display.method; // the 30 degree view, taken out in av-survey-12
   if (c.table && c.table.which == null && c.table.tableLength != null && c.table.tableWidth != null) c.table.which = 'own'; // files from before every table was used
-  for (const [kind, inputs] of Object.entries(CALC_INPUTS)) {
+  for (const [kind, inputs] of [...Object.entries(CALC_INPUTS), ...(c.extra ?? []).filter(k => !CALC_INPUTS[k]).map(k => [k, inputsOf(k)])]) {
     const own = c[kind];
     if (own == null) continue;
     if (typeof own !== 'object') return `${kind} calculator`;

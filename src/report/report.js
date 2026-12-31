@@ -6,7 +6,8 @@ import { formatFtIn, formatArea } from '../model/units.js';
 import { statusOf } from '../model/dimension.js';
 import { resolveRoom } from '../model/resolve.js';
 import { listDimensions } from '../model/list.js';
-import { LAYERS, EXTRA_CAMERAS } from '../model/calc-inputs.js';
+import { LAYERS } from '../model/calc-inputs.js';
+import { CAMERAS, siblings } from '../model/kinds.js';
 import { PIN_KINDS } from '../model/pin-kinds.js';
 import { numberPhotos } from '../model/photos.js';
 import { runCalc, runAll } from '../calculators/survey-calcs.js';
@@ -203,8 +204,8 @@ function itemTables(f, survey, pins, photos) {
 
 /** The calculator results someone ticked for the report, each with its plan. */
 function calcPages(f, survey, room) {
-  // The cameras someone added print along with the room camera.
-  const kinds = (survey.calcs?.report ?? []).flatMap(k => (k === 'camera' ? [k, ...EXTRA_CAMERAS.filter(x => survey.calcs.extra?.includes(x))] : [k]));
+  // Every display and every camera prints along with the first.
+  const kinds = (survey.calcs?.report ?? []).flatMap(k => (k === 'camera' ? CAMERAS.flatMap(b => siblings(survey, b)) : k === 'display' ? siblings(survey, k) : [k]));
   if (!kinds.length || !room.walls.length) return;
   heading(f, 'AV calculations', 340);
   paragraph(f, 'Preliminary sizing from the dimensions in this report. Check it against the final product data.', { size: 8.5, color: SOFT });
