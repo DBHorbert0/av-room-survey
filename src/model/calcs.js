@@ -3,7 +3,8 @@
 // the room. No interface code.
 import { edit, wallEnds } from './survey.js';
 import { follow } from './geometry.js';
-import { REPORT_KEYS } from './calc-inputs.js';
+import { REPORT_KEYS, BUFFER } from './calc-inputs.js';
+import { FREE } from './mounts.js';
 import { baseOf, isDisplay, siblings, suffix } from './kinds.js';
 import { partsOf } from './zones.js';
 import { landAll } from './ceiling.js';
@@ -14,7 +15,7 @@ export const setCalc = (survey, kind, changes) => edit(survey, s => {
   // With the camera below the display one height sets the other, so the last one entered wins.
   if (['display', 'camera'].includes(baseOf(kind))) for (const other of siblings(survey, isDisplay(kind) ? 'camera' : 'display')) {
     const [dk, ck] = isDisplay(kind) ? [kind, other] : [other, kind], d = dk === kind ? own : c[dk], cam = ck === kind ? own : c[ck];
-    if (!d || !cam || cam.mount !== 'below' || !(dk === 'display' && ck === 'camera' ? !cam.wallId || !d.wallId || cam.wallId === d.wallId : d.wallId && cam.wallId === d.wallId && Math.abs((cam.along ?? d.along) - d.along) < 0.75)) continue;
+    if (!d || !cam || cam.mount !== 'below' || (FREE.includes(d.mount) && cam.wallId) || !(dk === 'display' && ck === 'camera' ? !cam.wallId || !d.wallId || cam.wallId === d.wallId : d.wallId && cam.wallId === d.wallId && Math.abs((cam.along ?? d.along) - d.along) < 0.75)) continue;
     if (kind === ck && own.height != null && own.height !== was.height) delete d.imageBottom;
     if (kind === dk && own.imageBottom != null && own.imageBottom !== was.imageBottom) delete cam.height;
   }
@@ -65,11 +66,29 @@ export const removeItem = (survey, kind, at = {}) => edit(survey, s => {
   if (base === 'display') {
     if (rename && placed[far(next)]) placed[far(kind)] = placed[far(next)]; else if (rename) delete placed[far(kind)];
     delete placed[far(gone)];
-    c.shown = c.shown?.filter(k => !k.endsWith(`:${gone}`));
-    if (!c.shown) delete c.shown;
   }
+  if (rename && placed[next]) placed[kind] = placed[next]; else delete placed[kind];
+  delete placed[gone];
   c.extra = c.extra.filter(k => k !== gone);
+  const to = k => { const own = k.replace(/^fov:/, ''), pre = k.slice(0, k.length - own.length); return own === kind ? null : rename && own === next ? pre + kind : k; };
+  if (c.hidden) c.hidden = c.hidden.map(to).filter(Boolean);
+  if (c.groups) c.groups = c.groups.map(g => ({ ...g, kinds: g.kinds.map(to).filter(Boolean) })).filter(g => g.kinds.length > 1);
 });
+
+/** Undo changes the room and equipment, not what is showing: this carries that over. */
+export const keepShowing = (survey, from) => edit(survey, s => { const c = s.calcs ??= {}; for (const k of ['shown', 'hidden']) if (from.calcs?.[k]) c[k] = from.calcs[k]; else delete c[k]; });
+export const setHidden = (survey, keys, hide) => edit(survey, s => {
+  const c = s.calcs ??= {}, rest = (c.hidden ?? []).filter(k => !keys.includes(k));
+  c.hidden = hide ? [...rest, ...keys] : rest;
+});
+/** Puts displays and cameras in one group. They leave any group they were in. */
+export const addGroup = (survey, kinds) => edit(survey, s => {
+  const c = s.calcs ??= {}, id = `g${Math.max(0, ...(c.groups ?? []).map(g => +g.id.slice(1) || 0)) + 1}`;
+  c.groups = [...(c.groups ?? []).map(g => ({ ...g, kinds: g.kinds.filter(k => !kinds.includes(k)) })).filter(g => g.kinds.length > 1), { id, kinds: [...kinds] }];
+});
+export const dropGroup = (survey, id) => edit(survey, s => { s.calcs.groups = s.calcs.groups.filter(g => g.id !== id); });
+/** changes: { on, size }. */
+export const setBuffer = (survey, changes) => edit(survey, s => { const c = s.calcs ??= {}; c.buffer = { on: BUFFER.on, size: BUFFER.size, ...c.buffer, ...changes }; });
 
 /** Makes one area out of several of the same kind. It keeps the first one's place in the list and the first name given. */
 export const combineZones = (survey, ids) => edit(survey, s => {

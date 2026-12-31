@@ -16,7 +16,7 @@ const shift = it => (it.check && it.anchor === 'middle' ? -it.size * 0.45 : 0);
 
 /** photoUrl(id) -> address of a photo's picture, for sheets that show photos. */
 export function toSvg(sheet, photoUrl) {
-  const pen = i => `stroke="${i.stroke ?? 'none'}" stroke-width="${i.w}"${i.dash ? ` stroke-dasharray="${i.dash.join(' ')}"` : ''}`;
+  const pen = i => `stroke="${i.stroke ?? 'none'}" stroke-width="${i.w}"${i.alpha ? ` fill-opacity="${i.alpha}"` : ''}${i.dash ? ` stroke-dasharray="${i.dash.join(' ')}"` : ''}`;
   const pts = p => p.map(q => `${n(q[0])},${n(q[1])}`).join(' ');
   const hits = [];
   const body = sheet.items.map(i => {
@@ -58,9 +58,11 @@ export function toPdf(sheets, jsPDF, title, photoBytes) {
       if (!style) continue;
       if (i.stroke) doc.setDrawColor(i.stroke).setLineWidth(i.w).setLineDashPattern(i.dash ?? [], 0);
       if (i.fill) doc.setFillColor(i.fill);
+      if (i.alpha) doc.saveGraphicsState().setGState(new doc.GState({ opacity: i.alpha }));
       if (i.t === 'line') doc.line(i.x1, i.y1, i.x2, i.y2);
       else if (i.t === 'circle') doc.circle(i.x, i.y, i.r, style);
       else path(doc, i.pts, true, style);
+      if (i.alpha) doc.restoreGraphicsState();
     }
   });
   return doc;

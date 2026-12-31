@@ -19,7 +19,7 @@ export function calcForm(ui) {
       const id = `k-${i.key}`;
       if (i.type === 'length') return `${lengthBoxes(id, i.label, v[i.key])}${hint(i) ? `<p>${esc(hint(i))}</p>` : ''}`;
       if (i.type === 'number') return `<label class="field">${esc(i.label)}${i.unit ? ` (${esc(i.unit)})` : ''}<input id="${id}" inputmode="decimal" autocomplete="off" value="${v[i.key] ?? ''}"></label>${hint(i) ? `<p>${esc(hint(i))}</p>` : ''}`;
-      const list = i.type === 'wall' ? [['', `Choose for me${own.wallId == null && c.result ? ` (wall ${c.result.wall.label})` : ''}`], ...room().walls.map(w => [w.id, `Wall ${w.label}`])] : i.options;
+      const list = i.type === 'wall' ? [['', `Choose for me${own.wallId == null && c.result ? ` ${c.result.wall.label ? `(wall ${c.result.wall.label})` : ''}` : ''}`], ...room().walls.map(w => [w.id, `Wall ${w.label}`])] : i.options;
       const on = i.type === 'wall' ? own.wallId ?? '' : v[i.key];
       return `<label class="field">${esc(i.label)}<select id="${id}">${list.map(([k, t], n) => `<option value="${i.type === 'wall' ? esc(k) : n}"${k === on ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
     };
@@ -46,7 +46,7 @@ export function calcForm(ui) {
       () => change(setCalc(survey(), kind, read())));
     $('k-reset').onclick = () => inputs(kind, Object.fromEntries(inputsOf(kind).filter(i => !i.hidden).map(i => [i.key, null])));
     const again = part => { try { inputs(kind, { ...read(), ...part }); } catch (x) { $('error').textContent = x.message; } };
-    for (const k of ['method', 'tech', 'which']) if ($(`k-${k}`)) $(`k-${k}`).onchange = () => again(k === 'tech' ? { diagonalIn: null } : {});
+    for (const k of ['mount', 'tech', 'which']) if ($(`k-${k}`)) $(`k-${k}`).onchange = () => again(k === 'tech' ? { diagonalIn: null } : {});
     if ($('k-wallId')) $('k-wallId').onchange = () => again({ along: null });
   }
 

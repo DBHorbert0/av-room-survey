@@ -2,6 +2,7 @@
 import { SHOTS, zoomKind, zoomAngle, realPixels } from './shots.js';
 import { formatFtIn, formatArea } from '../model/units.js';
 import { METHODS } from './display.js';
+import { MOUNT_NAMES, angleOf } from '../model/mounts.js';
 import { baseOf } from '../model/kinds.js';
 import { ZONE_TYPES } from '../model/zones.js';
 
@@ -9,6 +10,8 @@ export const CALC_NAMES = { display: 'Display size', speakers: 'Ceiling speakers
 export const INTENT = 'Design-intent geometry only. This does not predict loudness, speech clarity or room acoustics.';
 const ft = m => formatFtIn(m), inches = m => `${Math.round(m / 0.0254)}"`, pct = v => `${Math.floor(v * 100 + 0.01)}%`, many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const panel = r => (r.tech === 'panel' ? (r.usedIn ? `${r.usedIn}" panel` : `Image ${inches(r.chosen.diagonal)} diagonal`) : `${r.usedIn}" ${r.tech === 'dvled' ? 'LED wall' : 'projected image'}`);
+/** Where a display or camera is, in words. */
+const placeWords = (r, v, why, center = '') => (r.wall.mount ? `${MOUNT_NAMES[r.wall.mount]}, facing ${Math.round(angleOf(r.wall.out.map(x => -x))) % 360} degrees from the top of the plan` : `Wall ${r.wall.label}, ${center}${ft(v.along)} from left corner${why ? `, ${why}` : ''}`);
 const zoneName = z => `${z.name || z.tag || ZONE_TYPES[z.type].name}${z.name ? ` (${ZONE_TYPES[z.type].name})` : ' area'}`;
 const round = (n, step) => (Math.ceil(n / step - 0.01) * step).toLocaleString('en-US'), HAND = ['Layout', 'Placed by hand'];
 
@@ -17,7 +20,7 @@ export function calcText(c) {
   const title = c.name ?? CALC_NAMES[baseOf(c.kind)];
   if (c.error) return { title, error: c.error };
   const { result: r, values: v, area } = c, base = TEXT[baseOf(c.kind)](r, v, c);
-  const where = area && ['Area used', `${area.drawn ? `Drawn on the plan${area.vips.length ? ', VIP included' : ''}` : area.boxed ? 'Overall rectangle, because the room outline is open' : 'Whole room'}, about ${formatArea(area.size)}${area.less ? ', less exclusion areas' : ''}`];
+  const where = area && ['Area used', `${area.drawn ? `Drawn on the plan${area.vips.length ? ', VIP included' : ''}` : area.boxed ? 'Overall rectangle, because the room outline is open' : 'Whole room'}, about ${formatArea(area.size)}${area.less ? ', less exclusion areas' : ''}${area.buffer ? `. Gaps within ${ft(area.buffer)} of a wall do not count` : ''}`];
   return { title, ...base, rows: [...base.rows, ...(where ? [where] : [])], warnings: r.warnings };
 }
 
@@ -43,7 +46,7 @@ const extraCamera = (r, v, c) => ({
     ['Lens', `${deg(v.wide)} at its widest, ${deg(zoomAngle(r.range, r.range.optical))} at ${times(v.optical)} optical${c.from.wide === 'default' && c.from.optical === 'default' ? ', assumed' : ''}`],
     ['Whole area in one picture', r.holds ? 'Yes' : 'No, not even at its widest'],
     ['View shown on the plan', `${deg(r.hfov)}, ${zoomWords(r.range, r.zoom)}${c.from.hfov === 'survey' ? ', to fit the area' : ''}`],
-    ['Camera', `Wall ${r.wall.label}, ${ft(v.along)} from left corner${c.why.along ? `, ${c.why.along}` : ''}`],
+    ['Camera', placeWords(r, v, c.why.along)],
     ['Lens height', `${ft(v.height)}${c.why.height ? `, ${c.why.height}` : ''}`], ['Aim and tilt', `${aimWords(r.pan)}, ${tiltWords(r.tilt)}`],
   ],
   notes: ['A medium close-up is 2\' 3" of picture height, 3" above the head. A full shot runs from 6" above the head to 6" below the feet.', `Heads are taken at ${ft(v.headTop)}. Zoom is checked at the farthest spot of the area and room to fit at the nearest.`, 'Digital zoom counts until the picture drops below 1080p: 2x for a 4K sensor, none for 1080p. Check that the camera crops from its full sensor.', 'Use the horizontal view from the data sheet. The shot is taken as seen straight on. A high or steep camera looks down on people. Pan and tilt limits and people in the way are not checked.'],
@@ -52,7 +55,7 @@ const extraCamera = (r, v, c) => ({
 const TEXT = {
   vipcam: extraCamera, prescam: extraCamera,
   display(r, v, c) {
-    const s = r.seats, L = r.light, D = r.led, guess = c.from.wallId === 'survey' ? `, ${c.why.wallId}` : '';
+    const s = r.seats, L = r.light, D = r.led, guess = c.from.wallId === 'survey' ? c.why.wallId : '';
     const how = { ratio: `, ${v.ratio}x image height`, bdm: `, text at ${v.elementHeightPct}%`, adm: `, ${v.verticalPixels} rows`, desktop: `, ${v.desktopIn}" monitor`, legrand: '' }[v.method];
     return {
       headline: r.bigEnough ? panel(r) : `${panel(r)} is too small`,
@@ -75,9 +78,9 @@ const TEXT = {
         ...(v.method === 'legrand' ? [['Room depth', `${ft(v.roomDepth)}${c.why.roomDepth ? '' : ', entered'}`]] : []),
         ['Farthest viewer', `${ft(v.farthest)}${c.why.farthest ? `, ${c.why.farthest}` : ', entered'}`],
         ['This size reaches', `${ft(r.farthestForChosen)}${v.method === 'legrand' ? ' of room depth' : ''}`],
-        ['Display wall', `Wall ${r.wall.label}, center ${ft(v.along)} from left corner${guess}`],
+        [r.wall.mount ? 'Position' : 'Display wall', placeWords(r, v, guess, 'center ')],
         ['Closest seat allowed', `${ft(r.closestViewer)}, for a top edge at ${ft(r.top)}`],
-        ['Image height on the wall', `${ft(r.imageBottom)} to ${ft(r.top)} above floor${r.shared.link === 'below' ? ', set by the camera below it' : ''}`],
+        ['Image height', `${ft(r.imageBottom)} to ${ft(r.top)} above floor${r.shared.link === 'below' ? ', set by the camera below it' : ''}`],
         ...(s ? [
           ['Front seats', s.nearShare >= 0.995 ? `OK, nearest is ${ft(s.nearest)}` : `Too close: nearest is ${ft(s.nearest)}`],
           ['Side seats', s.sideShare >= 0.995 ? `OK, widest angle ${Math.round(s.widestAngle)} degrees` : `${pct(s.sideShare)} of the area is within 60 degrees`],
@@ -100,7 +103,7 @@ const TEXT = {
         ['Side to side', r.across >= 0.995 ? 'Fits' : `${pct(r.across)} fits`], ['Up and down', r.upDown >= 0.995 ? 'Fits' : `${pct(r.upDown)} fits`],
         ['Field of view', `${v.hfov} degrees wide, ${Math.round(r.verticalFov)} high`],
         ['Width needed here', r.neededHfov == null ? 'No lens can do it: part of the area is beside or behind the camera' : `${Math.ceil(r.neededHfov - 0.01)} degrees`],
-        ['Camera', `Wall ${r.wall.label}, ${ft(v.along)} from left corner${c.why.along ? `, ${c.why.along}` : ''}`],
+        ['Camera', placeWords(r, v, c.why.along)],
         ['Lens height', `${ft(v.height)}${c.why.height ? `, ${c.why.height}` : ''}`],
         ...(r.display ? [['Display', `${ft(r.display.bottom)} to ${ft(r.display.top)} above floor${r.link === 'below' ? ', set by the camera' : ''}`]] : []), ['Aim and tilt', `${aimWords(r.pan)}, ${tiltWords(r.tilt)}${v.tilt === 'auto' ? ' (best tilt)' : ''}`],
         ['Detail at the back', r.density == null ? '-' : `${Math.round(r.density * 0.3048)} pixels per foot, a face about ${Math.round(r.facePixels)} pixels wide`],

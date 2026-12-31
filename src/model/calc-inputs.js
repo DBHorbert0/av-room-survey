@@ -4,13 +4,16 @@
 import { zoneProblem } from './zones.js';
 import { ceilingProblem } from './ceiling.js';
 import { baseOf, validItem, CONTENTS } from './kinds.js';
+import { FREE, STANDS } from './mounts.js';
 const FT = 0.3048;
 const area = { key: 'whole', type: 'choice', label: 'Area to use', options: [[false, 'The areas drawn on the plan'], [true, 'The whole room']], default: false };
-const only = (key, value) => v => v[key] === value;
+const only = (key, value) => v => v[key] === value, fixed = v => !FREE.includes(v.mount), loose = v => FREE.includes(v.mount);
+const FACING = { key: 'facing', type: 'number', label: 'Direction it faces, clockwise from the top of the plan', unit: 'degrees', min: 0, max: 360, auto: true, when: loose };
 
 // Items that can be placed on the plan by hand. far is the farthest viewer, a single point.
 // Each further display has its own: far2, far3.
-const placeable = k => /^(speakers|arrays|table|far([2-9]|1[0-2])?)$/.test(k);
+// A display or camera away from the walls has a point of its own too.
+const placeable = k => /^(speakers|arrays|table|(far|display|camera|vipcam|prescam)([2-9]|1[0-2])?)$/.test(k);
 // What the overall plan can show. The methods are drawn as how far the display in use reaches.
 export const LAYERS = ['area', 'display', 'speakers', 'arrays', 'table', 'camera', 'tiles'];
 export const METHOD_LAYERS = ['ratio4', 'ratio6', 'ratio8', 'bdm', 'adm', 'desktop', 'legrand'];
@@ -24,8 +27,10 @@ const extraCamera = (headTop, low) => [
   { key: 'wide', type: 'number', label: 'Widest horizontal view', unit: 'degrees', min: 10, max: 160, default: 72.5 },
   { key: 'optical', type: 'number', label: 'Optical zoom, 1 for a fixed lens', unit: 'x', min: 1, max: 60, default: 12 },
   { key: 'sensor', type: 'choice', label: 'Camera sensor', default: 1920, options: [[1920, '1080p'], [3840, '4K']] },
-  { key: 'wallId', type: 'wall', label: 'Camera wall', auto: true },
-  { key: 'along', type: 'length', label: 'Left corner of that wall to the camera', auto: true },
+  { key: 'mount', type: 'choice', label: 'Camera position', default: 'wall', options: [['wall', 'On a wall'], ...STANDS.camera] },
+  { key: 'wallId', type: 'wall', label: 'Camera wall', auto: true, when: fixed },
+  { key: 'along', type: 'length', label: 'Left corner of that wall to the camera', auto: true, when: fixed },
+  FACING,
   { key: 'height', type: 'length', label: 'Lens height above floor', auto: true },
   { key: 'tele', type: 'number', label: 'Narrowest horizontal view, if the data sheet gives it', unit: 'degrees', min: 0.5, max: 160, default: null, advanced: true },
   { key: 'hfov', type: 'number', label: 'View shown on the plan', unit: 'degrees', min: 0.2, max: 160, auto: true, advanced: true },
@@ -35,14 +40,16 @@ const extraCamera = (headTop, low) => [
 ];
 
 export const CALC_INPUTS = {
-  display: [
-    { key: 'content', type: 'choice', hidden: true, default: 'A', options: CONTENTS.map(x => [x, `Content ${x}`]) }, // displays with the same letter mirror each other
-    { key: 'tech', type: 'choice', label: 'Display type', default: 'panel', options: [['panel', 'Flat panel'], ['projector', 'Projector and screen'], ['dvled', 'Direct view LED (dvLED)']] },
-    { key: 'method', type: 'choice', label: 'Sizing method', default: 'ratio', options: [['ratio', '4/6/8 rule (by use)'], ['bdm', 'DISCAS basic (text height)'], ['adm', 'DISCAS analytical (pixel detail)'], ['desktop', 'Desktop equivalent'], ['legrand', 'Legrand (half the room depth)']] },
+  view: [ // how size and coverage are judged, for every display
+    { key: 'method', type: 'choice', label: 'Viewing model', default: 'ratio', options: [['ratio', '4/6/8 rule (by use)'], ['bdm', 'DISCAS basic (text height)'], ['adm', 'DISCAS analytical (pixel detail)'], ['desktop', 'Desktop equivalent'], ['legrand', 'Legrand (half the room depth)']] },
     { key: 'ratio', type: 'choice', label: 'What it is used for', default: 6, options: [[8, 'Passive: video, large slides (8x)'], [6, 'Basic: meetings, presentations (6x)'], [4, 'Analytical: drawings, spreadsheets (4x)']], when: only('method', 'ratio') },
     { key: 'elementHeightPct', type: 'choice', label: 'Text height, share of image height', default: 3, options: [[2, '2%'], [2.5, '2.5%'], [3, '3%'], [3.5, '3.5%'], [4, '4%']], when: only('method', 'bdm') },
     { key: 'verticalPixels', type: 'choice', label: 'Display resolution', default: 2160, options: [[1080, '1080p'], [2160, '4K']], when: only('method', 'adm') },
     { key: 'desktopIn', type: 'choice', label: 'Should look at least as large as', default: 21, options: [[21, 'A 21" monitor at 28"'], [18, 'An 18" monitor at 28" (bare minimum)']], when: only('method', 'desktop') },
+  ],
+  display: [
+    { key: 'content', type: 'choice', hidden: true, default: 'A', options: CONTENTS.map(x => [x, `Content ${x}`]) }, // displays with the same letter mirror each other
+    { key: 'tech', type: 'choice', label: 'Display type', default: 'panel', options: [['panel', 'Flat panel'], ['projector', 'Projector and screen'], ['dvled', 'Direct view LED (dvLED)']] },
     { key: 'panelIn', type: 'choice', label: 'Panel to check', default: null, options: [[null, 'Smallest that works'], ...[43, 50, 55, 65, 75, 86, 98, 110].map(n => [n, `${n}"`])], when: only('tech', 'panel') },
     { key: 'diagonalIn', type: 'number', label: 'Image diagonal to use', unit: 'inches', min: 20, max: 2000, auto: true, when: v => v.tech !== 'panel' },
     { key: 'aspect', type: 'choice', label: 'Image shape', default: 16 / 9, options: [[16 / 9, '16:9'], [16 / 10, '16:10'], [21 / 9, '21:9']], when: v => v.tech !== 'panel' },
@@ -56,10 +63,12 @@ export const CALC_INPUTS = {
     { key: 'pitchRule', type: 'choice', label: 'Pixel pitch rule', default: 'comfort', options: [['comfort', 'Comfortable viewing (Planar, AVIXA)'], ['acuity', 'Pixels disappear (20/20 vision)'], ['tenx', '10x rule (10 ft for each mm)']], when: only('tech', 'dvled') },
     { key: 'columns', type: 'choice', label: 'Show at least', default: 1920, options: [[1920, '1080p, every pixel'], [3840, '4K, every pixel'], [0, 'Any resolution']], when: only('tech', 'dvled') },
     area,
-    { key: 'wallId', type: 'wall', label: 'Display wall', auto: true },
-    { key: 'along', type: 'length', label: 'Left corner of that wall to the middle of the display', auto: true },
+    { key: 'mount', type: 'choice', label: 'Mounting', default: 'wall', options: [['wall', 'On a wall'], ...STANDS.display] },
+    { key: 'wallId', type: 'wall', label: 'Display wall', auto: true, when: fixed },
+    { key: 'along', type: 'length', label: 'Left corner of that wall to the middle of the display', auto: true, when: fixed },
+    FACING,
     { key: 'farthest', type: 'length', label: 'Farthest viewer', auto: true },
-    { key: 'roomDepth', type: 'length', label: 'Room depth from the display wall', auto: true, when: only('method', 'legrand') },
+    { key: 'roomDepth', type: 'length', label: 'Room depth from the display wall', auto: true, when: v => v.method === 'legrand' },
     { key: 'imageBottom', type: 'length', label: 'Floor to bottom of image', auto: true },
     { key: 'eyeHeight', type: 'length', label: 'Seated eye height', default: 4 * FT },
   ],
@@ -89,11 +98,12 @@ export const CALC_INPUTS = {
     { key: 'hfov', type: 'choice', label: 'Horizontal field of view', default: 80, options: Array.from({ length: 23 }, (_, i) => [30 + i * 5, `${30 + i * 5} degrees`]) },
     PIXELS,
     area,
-    { key: 'wallId', type: 'wall', label: 'Camera wall', auto: true },
-    { key: 'along', type: 'length', label: 'Left corner of that wall to the camera', auto: true },
-    { key: 'mount', type: 'choice', label: 'Camera position', default: 'above', options: [['above', 'Above the display'], ['below', 'Below the display']] },
+    { key: 'mount', type: 'choice', label: 'Camera position', default: 'above', options: [['above', 'Above the display'], ['below', 'Below the display'], ['wall', 'On a wall, at its own height'], ...STANDS.camera] },
+    { key: 'wallId', type: 'wall', label: 'Camera wall', auto: true, when: fixed },
+    { key: 'along', type: 'length', label: 'Left corner of that wall to the camera', auto: true, when: fixed },
+    FACING,
     { key: 'height', type: 'length', label: 'Lens height above floor', auto: true },
-    { key: 'gap', type: 'length', label: 'Middle of the lens to the edge of the image', default: 4 * 0.0254 },
+    { key: 'gap', type: 'length', label: 'Middle of the lens to the edge of the image', default: 4 * 0.0254, when: v => ['above', 'below'].includes(v.mount) },
     TILT, pan(0),
     { key: 'headTop', type: 'length', label: 'Highest point to show, top of head', default: 4.75 * FT, advanced: true },
     { key: 'low', type: 'length', label: 'Lowest point to show, table top', default: 2.5 * FT, advanced: true },
@@ -103,6 +113,9 @@ export const CALC_INPUTS = {
 };
 
 export const inputsOf = kind => CALC_INPUTS[baseOf(kind)];
+
+/** Coverage gaps this close to a wall do not count. */
+export const BUFFER = { on: true, size: FT, most: 6 * FT };
 
 /** Says what is wrong with a file's calculator settings, or null. */
 export function calcProblem(c, walls) {
@@ -117,6 +130,16 @@ export function calcProblem(c, walls) {
   delete c.layers; // every plan starts empty since av-survey-14
   if (c.shown?.includes?.('tiles')) c.ceiling ??= { tile: '2x2' }; // shown before a grid had to be added
   if (c.extra != null && !(Array.isArray(c.extra) && c.extra.every(validItem) && new Set(c.extra).size === c.extra.length)) return 'displays and cameras';
+  const known = k => k === 'display' || k === 'camera' || (c.extra ?? []).includes(k);
+  if (c.hidden != null && !(Array.isArray(c.hidden) && c.hidden.every(k => typeof k === 'string'))) return 'hidden items';
+  c.hidden = c.hidden?.filter(k => k === 'cover' || known(k.replace(/^fov:/, ''))); if (!c.hidden?.length) delete c.hidden;
+  if (c.groups != null && !(Array.isArray(c.groups) && c.groups.every(g => typeof g?.id === 'string' && Array.isArray(g.kinds) && g.kinds.every(k => typeof k === 'string')))) return 'groups';
+  if (c.groups) { const had = new Set(); c.groups = c.groups.map(g => ({ ...g, kinds: g.kinds.filter(k => known(k) && !had.has(k) && had.add(k)) })).filter(g => g.kinds.length > 1); }
+  if (!c.groups?.length) delete c.groups;
+  if (c.buffer != null && !(typeof c.buffer === 'object' && num(c.buffer.size) && c.buffer.size > 0 && c.buffer.size <= BUFFER.most && typeof c.buffer.on === 'boolean')) return 'wall buffer';
+  // Until av-survey-18 each display had its own viewing model, and its own coverage switch.
+  if (!c.view) for (const k of ['display', ...(c.extra ?? [])]) { const own = c[k]; if (baseOf(k) !== 'display' || !own || typeof own !== 'object') continue; const mine = Object.fromEntries(CALC_INPUTS.view.filter(i => own[i.key] != null).map(i => [i.key, own[i.key]])); for (const i of CALC_INPUTS.view) delete own[i.key]; if (Object.keys(mine).length) c.view ??= mine; }
+  if (Array.isArray(c.shown)) c.shown = [...new Set(c.shown.filter(k => !/^cover:/.test(k)).map(k => `${k}`.replace(/:display\d*$/, '')))];
   const wrong = (c.zones != null && zoneProblem(c.zones)) || ceilingProblem(c.ceiling);
   if (wrong) return wrong;
   if (c.report != null && !(Array.isArray(c.report) && c.report.every(k => REPORT_KEYS.includes(k)))) return 'calculator list';
@@ -125,7 +148,7 @@ export function calcProblem(c, walls) {
     if (typeof c.placed !== 'object' || Array.isArray(c.placed)) return 'placed items';
     for (const [k, list] of Object.entries(c.placed)) if (!placeable(k) || !Array.isArray(list) || !list.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) return 'placed items';
   }
-  if (c.display?.method === 'angle') delete c.display.method; // the 30 degree view, taken out in av-survey-12
+  if (c.view?.method === 'angle') delete c.view.method; // the 30 degree view, taken out in av-survey-12
   if (c.table && c.table.which == null && c.table.tableLength != null && c.table.tableWidth != null) c.table.which = 'own'; // files from before every table was used
   for (const [kind, inputs] of [...Object.entries(CALC_INPUTS), ...(c.extra ?? []).filter(k => !CALC_INPUTS[k]).map(k => [k, inputsOf(k)])]) {
     const own = c[kind];

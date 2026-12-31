@@ -136,15 +136,20 @@ export function inView(r, p) {
   if (out < 0.01 || horizontalViewingAngle({ imageWidth: r.chosen.width, distance: out, offset: side }) > DEFAULTS.maxHorizontalAngle + 0.01) return false;
   return (r.mode === 'legrand' ? out : Math.hypot(side, out)) <= r.farthestForChosen * 1.01 + 0.02;
 }
-/** The outline of where it can be read, as plan points from the display outward. to(p, d): how far the room goes from p in direction d. */
-export function viewOutline(r, to) {
-  const at = (x, t) => [0, 1].map(k => r.center[k] + r.wall.u[k] * x - r.wall.out[k] * t), T = Math.tan(DEFAULTS.maxHorizontalAngle * Math.PI / 180), reach = r.farthestForChosen;
-  // The two side limits meet in front of the display, half its width out along the 60 degree lines.
-  const tip = r.chosen.width / 2 / T, from = at(0, tip), out = [from];
-  for (let a = -DEFAULTS.maxHorizontalAngle; a <= DEFAULTS.maxHorizontalAngle; a += 2) {
-    const c = Math.cos(a * Math.PI / 180), n = Math.sin(a * Math.PI / 180), d = [0, 1].map(k => r.wall.u[k] * n - r.wall.out[k] * c);
-    const far = r.mode === 'legrand' ? (reach - tip) / c : -tip * c + Math.sqrt(Math.max(0, reach ** 2 - (tip * n) ** 2));
-    if (reach > tip) { const t = Math.min(far, to(from, d)); out.push([from[0] + d[0] * t, from[1] + d[1] * t]); }
+/**
+ * The part of the plan in front of a display between two distances from it, inside the side angle. A closed ring of plan points.
+ * to(p, d): how far the room goes from p in direction d. depth: distances are square to the display, not from its center.
+ * corners: points where the room's outline bends, so the ring follows it exactly.
+ */
+export function viewBand(r, near, far, to, depth = false, corners = []) {
+  const most = DEFAULTS.maxHorizontalAngle, tip = r.chosen.width / 2 / Math.tan(rad(most)); // where the two side limits meet, half its width out along the 60 degree lines
+  const from = [0, 1].map(k => r.center[k] - r.wall.out[k] * tip), outer = [], inner = [];
+  const turns = corners.flatMap(p => { const d = [p[0] - from[0], p[1] - from[1]], t = deg(Math.atan2(d[0] * r.wall.u[0] + d[1] * r.wall.u[1], -(d[0] * r.wall.out[0] + d[1] * r.wall.out[1]))); return [t - 0.01, t + 0.01].filter(x => Math.abs(x) < most); });
+  for (const a of [...Array.from({ length: most + 1 }, (_, i) => 2 * i - most), ...turns].sort((p, q) => p - q)) {
+    const c = Math.cos(rad(a)), n = Math.sin(rad(a)), d = [0, 1].map(k => r.wall.u[k] * n - r.wall.out[k] * c), stop = to(from, d);
+    const at = reach => Math.min(stop, reach <= tip ? 0 : depth ? (reach - tip) / c : -tip * c + Math.sqrt(Math.max(0, reach ** 2 - (tip * n) ** 2)));
+    const [p, q] = [at(far), at(near)];
+    outer.push([from[0] + d[0] * p, from[1] + d[1] * p]); inner.unshift([from[0] + d[0] * q, from[1] + d[1] * q]);
   }
-  return out;
+  return near <= tip ? [from, ...outer] : [...outer, ...inner];
 }

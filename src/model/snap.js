@@ -81,11 +81,11 @@ const wallGuides = (q, W, f) => [0, 1].flatMap(k => { const w = nearestSide(side
 /** How far a point is from the nearest wall each way, as lines to draw. */
 export const distances = (p, walls) => { const f = frame(planAxis(walls)); return wallGuides(f.to(p), walls.map(w => [f.to(w.a), f.to(w.b)]), f); };
 
-/** Snaps a spot along one wall: the middle, in line with a point in the room, or a round distance from the nearer corner. */
-export function snapAlong(along, { wall, points = [], tolerance = 0.15, step = SNAP_STEP }) {
+/** Snaps a spot along one wall: the middle, in line with a point in the room, or a round distance from the nearer corner. beside: spots next to something else on the wall, tried first. */
+export function snapAlong(along, { wall, points = [], beside = [], tolerance = 0.15, step = SNAP_STEP }) {
   const L = wall.length, x = Math.max(0, Math.min(L, along));
   const list = [{ at: L / 2, why: 'center' }, ...points.map(p => ({ at: dot([p[0] - wall.a[0], p[1] - wall.a[1]], wall.u), why: 'item', p }))].filter(c => c.at >= 0 && c.at <= L);
-  const hit = closest(list, x, tolerance), spot = t => [wall.a[0] + wall.u[0] * t, wall.a[1] + wall.u[1] * t];
+  const hit = closest(beside.filter(t => t >= 0 && t <= L).map(at => ({ at, why: 'beside' })), x, tolerance * 1.5) ?? closest(list, x, tolerance), spot = t => [wall.a[0] + wall.u[0] * t, wall.a[1] + wall.u[1] * t];
   const near = x <= L / 2 ? 0 : L, round = Math.round(Math.abs(x - near) / step) * step;
   const at = hit ? hit.at : near ? L - round : round;
   return { along: at, why: hit?.why ?? 'wall', guides: [{ a: spot(at), b: spot(near), kind: 'wall' }, ...(hit?.p ? [{ a: spot(at), b: hit.p, kind: 'item' }] : [])] };

@@ -57,3 +57,10 @@ More about several displays, cameras and areas (from av-survey-17):
 - An added camera's `aim` is an area id or `all`. Left out, VIP or presenter areas are shared among the cameras in order.
 - A zone with `shape: "group"` is several areas combined: `parts` lists `{ shape, n, radius? }`, where `n` is how many of `points` belong to that part, in order.
 - Farthest viewers are `far`, `far2` and so on, matching display, display2.
+
+From av-survey-19:
+
+- `calcs.view`: the viewing model for every display (`method`, `ratio`, `elementHeightPct`, `verticalPixels`, `desktopIn`). Older files had these on each display; the first one's are moved here on opening.
+- `mount` on a display (wall, ceiling, cart) or camera (above, below, wall, ceiling, table, cart). Away from the walls the point is in `calcs.placed` under the item's name and `facing` is degrees clockwise from the top of the plan. Calculators get a stand-in wall for it (`src/model/mounts.js`).
+- `calcs.hidden`: display and camera names, `fov:<camera>` for a camera's view, `cover` for the display coverage. `calcs.groups`: `[{ id, kinds }]`.
+- `calcs.buffer`: `{ on, size }`, 1 ft and on when left out. `resolveRoom().buffer` is 0 when off.

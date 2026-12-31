@@ -6,7 +6,7 @@ import { layoutSpeakers } from '../src/calculators/speakers.js';
 import { sampleArea, speakersInArea, arraysInArea } from '../src/calculators/area.js';
 import { runCalc, runAll } from '../src/calculators/survey-calcs.js';
 import { calcText } from '../src/calculators/calc-text.js';
-import { setCalc, addZone, setInReport, simplify } from '../src/model/calcs.js';
+import { setCalc, addZone, setInReport, simplify, setBuffer } from '../src/model/calcs.js';
 import { readSurvey, surveyFromSegments, setDim } from '../src/model/survey.js';
 import { resolveRoom } from '../src/model/resolve.js';
 import { sampleSurvey } from '../src/sample/sample-room.js';
@@ -83,10 +83,11 @@ test('display on the short wall of a 20 x 14 room: farthest corner by hand', () 
   let s = box(20, 14); const r = resolveRoom(s), w = r.walls.find(x => Math.abs(x.length - 14 * FT) < 0.01);
   s = setCalc(s, 'display', { wallId: w.id });
   const c = runCalc(s, r, 'display');
-  near(c.values.farthest / FT, Math.hypot(20, 7), 0.01); assert.equal(c.result.seats, null);
+  near(c.values.farthest / FT, Math.hypot(19, 6), 0.01); assert.equal(c.result.seats, null); // a foot in from the walls
+  const all = setBuffer(s, { on: false }); near(runCalc(all, resolveRoom(all), 'display').values.farthest / FT, Math.hypot(20, 7), 0.01);
 });
 test('a drawn area sets the farthest viewer, is clipped to the room, and follows a corrected wall', () => {
-  let s = box(20, 14), r = resolveRoom(s);
+  let s = setBuffer(box(20, 14), { on: false }), r = resolveRoom(s);
   const b = r.bounds, top = r.walls.find(w => Math.abs(w.a[1] - b.minZ) < 0.01 && Math.abs(w.b[1] - b.minZ) < 0.01);
   const pts = [[b.minX + 1, b.minZ + 2], [b.maxX - 1, b.minZ + 2], [b.maxX - 1, b.minZ + 3], [b.minX + 1, b.minZ + 3]];
   s = setCalc(addZone(s, r, { type: 'attendee', shape: 'free', points: pts }), 'display', { wallId: top.id }); r = resolveRoom(s);
@@ -110,9 +111,9 @@ test('every calculator gives words for the sample room and prints in the report 
   assert.deepEqual(setInReport(s, 'table', false).calcs.report, ['display', 'speakers', 'arrays', 'camera']);
 });
 test('settings survive saving, and damaged ones are refused', () => {
-  let s = box(20, 14); s = setCalc(addZone(s, resolveRoom(s), { type: 'attendee', shape: 'free', points: [[1, 1], [2, 1], [2, 2]] }), 'display', { method: 'desktop', wallId: 'gone' });
+  let s = box(20, 14); s = setCalc(setCalc(addZone(s, resolveRoom(s), { type: 'attendee', shape: 'free', points: [[1, 1], [2, 1], [2, 2]] }), 'view', { method: 'desktop' }), 'display', { wallId: 'gone' });
   const back = readSurvey(JSON.parse(JSON.stringify(s)));
-  assert.equal(back.calcs.display.method, 'desktop'); assert.equal(back.calcs.display.wallId, undefined); assert.equal(back.calcs.zones[0].points.length, 3);
+  assert.equal(back.calcs.view.method, 'desktop'); assert.equal(back.calcs.display.wallId, undefined); assert.equal(back.calcs.zones[0].points.length, 3);
   for (const calcs of [{ area: [[1, 2]] }, { display: { method: 'x' } }, { speakers: { earHeight: 'a' } }, { report: ['x'] }]) assert.throws(() => readSurvey({ ...structuredClone(s), calcs }), /damaged/);
 });
 test('an open outline uses the overall rectangle and says so', () => {

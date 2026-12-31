@@ -3,6 +3,7 @@
 import { inputsOf } from '../model/calc-inputs.js';
 import { baseOf, siblings, itemName, contentOf } from '../model/kinds.js';
 import { formatFtIn } from '../model/units.js';
+import { mountOf, isFree, stand, angleOf } from '../model/mounts.js';
 import { insideWalls, sub, len } from '../model/geometry.js';
 import { inZone, loopEdges } from '../model/zones.js';
 import { tileSpot, apart } from '../model/ceiling.js';
@@ -29,6 +30,7 @@ function once(survey, room, key, work) {
 }
 function calculate(survey, room, kind) {
   const own = survey.calcs?.[kind] ?? {}, values = {}, from = {}, why = {}, out = { kind, name: siblings(survey, baseOf(kind)).length > 1 ? itemName(survey, kind) : null, values, from, why, area: null };
+  if (baseOf(kind) === 'display') Object.assign(values, viewModel(survey));
   for (const i of inputsOf(kind)) {
     values[i.key] = own[i.key] ?? i.default ?? null;
     from[i.key] = own[i.key] != null ? 'entered' : i.auto ? 'survey' : 'default';
@@ -45,6 +47,9 @@ function calculate(survey, room, kind) {
   return out;
 }
 
+/** How displays are judged: the same method for all of them. */
+export const viewModel = survey => Object.fromEntries(inputsOf('view').map(i => [i.key, survey.calcs?.view?.[i.key] ?? i.default]));
+
 const middle = pts => [0, 1].map(k => (Math.min(...pts.map(p => p[k])) + Math.max(...pts.map(p => p[k]))) / 2);
 const gapTo = (p, list) => Math.min(...list.map(q => len(sub(p, q))));
 const farthestFrom = (pts, list) => (list.length ? Math.max(...pts.map(p => gapTo(p, list))) : null);
@@ -58,6 +63,36 @@ const along = (a, b, n = 12) => Array.from({ length: n + 1 }, (_, i) => [a[0] + 
  * vips, presenters: [{ zone, points }], sampled on their own.
  */
 export function areaOf(room, whole = false, use = 'listen') {
+  let had = areas.get(room);
+  if (!had) areas.set(room, had = {});
+  return had[`${whole} ${use}`] ??= findArea(room, whole, use);
+}
+const areas = new WeakMap();
+/**
+ * Leaves out points closer to a wall than anyone would sit or stand. Points of the edge itself move in to the
+ * limit, so the far corner is still measured. A strip that is nothing else keeps them all.
+ */
+function offWalls(room, { points, grid, inside }) {
+  if (!room.buffer) return points;
+  const walls = room.closed ? room.edges : room.walls, r = room.buffer, kept = grid.filter(p => !walls.some(e => away(p, e).d < r - 1e-6));
+  if (!kept.length) return points;
+  const rim = points.slice(grid.length).map(p => {
+    let q = p;
+    for (let i = 0; i < 3; i++) for (const e of walls) { // out of corners it takes more than one go
+      const { d, at } = away(q, e), n = [e.b[1] - e.a[1], e.a[0] - e.b[0]], L = len(n);
+      if (d > r - 1e-6 || !L) continue;
+      const v = d > 0.01 ? sub(q, at).map(x => x / d) : [1, -1].map(k => n.map(x => k * x / L)).find(v => inside([at[0] + v[0] * 0.05, at[1] + v[1] * 0.05])) ?? null;
+      if (v) q = [at[0] + v[0] * r, at[1] + v[1] * r];
+    }
+    return q;
+  }).filter(q => inside(q) && !walls.some(e => away(q, e).d < r - 1e-4));
+  return [...kept, ...rim];
+}
+const away = (p, { a, b }) => {
+  const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1e-9))), at = [a[0] + t * dx, a[1] + t * dz];
+  return { d: Math.hypot(p[0] - at[0], p[1] - at[1]), at };
+};
+function findArea(room, whole, use) {
   const b = room.bounds, boxed = !room.closed, zones = type => room.zones.filter(z => z.type === type);
   const inRoom = p => (boxed ? p[0] >= b.minX && p[0] <= b.maxX && p[1] >= b.minZ && p[1] <= b.maxZ : insideWalls(p, room.edges));
   const out = zones('exclude'), seated = whole ? [] : zones('attendee'), drawn = seated.length > 0, vip = zones('vip'), presenter = zones('presenter');
@@ -73,8 +108,8 @@ export function areaOf(room, whole = false, use = 'listen') {
     return sampleArea({ minX, maxX, minZ, maxZ }, within, [...pts.filter(free), ...rim.filter(p => clear(p) && list.some(z => inZone(p, z)))]);
   };
   const area = drawn ? sample(counted, inside) : sampleArea(b, inside, rim.filter(p => clear(p) && !notSeats(p)));
-  const each = list => list.flatMap(zone => { try { return [{ zone, points: sample([zone], p => free(p) && inZone(p, zone)).points }]; } catch (e) { if (e instanceof RangeError) return []; throw e; } });
-  return Object.assign(area, { drawn, boxed, less: out.length > 0, vips: each(vip), presenters: each(presenter) });
+  const each = list => list.flatMap(zone => { try { return [{ zone, points: offWalls(room, sample([zone], p => free(p) && inZone(p, zone))) }]; } catch (e) { if (e instanceof RangeError) return []; throw e; } });
+  return Object.assign(area, { points: offWalls(room, area), buffer: room.buffer, drawn, boxed, less: out.length > 0, vips: each(vip), presenters: each(presenter) });
 }
 
 export const nearestWall = (room, p) => room.walls.map(w => {
@@ -98,22 +133,28 @@ function displaySpot(survey, room, wallId) {
 // Starting heights when nothing is entered. Assumptions, not from a standard.
 const IMAGE_BOTTOM = 40 * 0.0254, LENS_BELOW = 42 * 0.0254;
 
+/** A point out from a wall, kept in the room. */
+function inside(room, w, along, out) {
+  const at = t => [w.a[0] + w.u[0] * Math.max(0, Math.min(w.length, along)) - w.out[0] * t, w.a[1] + w.u[1] * Math.max(0, Math.min(w.length, along)) - w.out[1] * t];
+  for (let t = out; room.closed && t > 0.3; t -= 0.3) if (insideWalls(at(t), room.edges)) return at(t);
+  return at(out);
+}
 const wallOf = (room, id) => room.walls.find(w => w.id === id);
-const GAP = 6 * 0.0254; // between displays side by side
+export const GAP = 6 * 0.0254; // between displays side by side
 
 /** A width good enough to line displays up by: the size picked, or what the whole audience would need. */
 const roughWidth = (survey, room, kind) => once(survey, room, `width ${kind}`, () => {
-  const own = survey.calcs?.[kind] ?? {}, inches = own.tech && own.tech !== 'panel' ? own.diagonalIn : own.panelIn, first = siblings(survey, 'display')[0];
+  const own = { ...survey.calcs?.view, ...survey.calcs?.[kind] }, inches = own.tech && own.tech !== 'panel' ? own.diagonalIn : own.panelIn, first = siblings(survey, 'display')[0];
   if (inches) return imageFromDiagonal(inches * 0.0254, own.tech && own.tech !== 'panel' ? own.aspect ?? 16 / 9 : 16 / 9).width;
   if (kind !== first) return roughWidth(survey, room, first);
-  const { wall, along } = firstSpot(survey, room), c = [wall.a[0] + wall.u[0] * along, wall.a[1] + wall.u[1] * along], v = Object.fromEntries(inputsOf(kind).map(i => [i.key, own[i.key] ?? i.default ?? null]));
+  const { wall, along } = firstSpot(survey, room), c = [wall.a[0] + wall.u[0] * along, wall.a[1] + wall.u[1] * along], v = { ...viewModel(survey), ...Object.fromEntries(inputsOf(kind).map(i => [i.key, own[i.key] ?? i.default ?? null])) };
   const far = v.farthest ?? Math.max(1, ...areaOf(room, v.whole).points.map(p => len(sub(p, c))));
   return sizeDisplay({ ...v, mode: v.method, farthestViewer: far, panelIn: null, imageBottom: 0 }).chosen.width;
 });
 const firstSpot = (survey, room) => { const own = survey.calcs?.display ?? {}, spot = displaySpot(survey, room, wallOf(room, own.wallId)?.id); return { ...spot, along: own.along ?? spot.along, free: own.along == null && !/^where/.test(spot.why) }; };
 /** Displays nobody has placed yet stand side by side in the middle of the first one's wall, as many as fit. -> { kind: along } */
 const displayRow = (survey, room) => once(survey, room, 'display row', () => {
-  const { wall, along, free } = firstSpot(survey, room), row = siblings(survey, 'display').filter(k => k === 'display' || (survey.calcs?.[k]?.wallId == null && survey.calcs?.[k]?.along == null)).map(k => ({ k, w: siblings(survey, 'display').length > 1 ? roughWidth(survey, room, k) : 0 }));
+  const { wall, along, free } = firstSpot(survey, room), row = siblings(survey, 'display').filter(k => !isFree(survey, k)).filter(k => k === 'display' || (survey.calcs?.[k]?.wallId == null && survey.calcs?.[k]?.along == null)).map(k => ({ k, w: siblings(survey, 'display').length > 1 ? roughWidth(survey, room, k) : 0 }));
   const total = () => row.reduce((n, x) => n + x.w + GAP, -GAP);
   if (!free) return {};
   while (row.length > 1 && total() > wall.length) row.pop();
@@ -122,11 +163,17 @@ const displayRow = (survey, room) => once(survey, room, 'display row', () => {
 });
 /** Where a display is, before its size is known: { wall, along, why }. A further one starts beside the others. */
 const displayPlace = (survey, room, kind) => once(survey, room, `place ${kind}`, () => {
-  const own = survey.calcs?.[kind] ?? {}, given = wallOf(room, own.wallId), before = siblings(survey, 'display').slice(0, siblings(survey, 'display').indexOf(kind));
+  if (isFree(survey, kind)) { // it starts out from the first display's wall and faces the same way, as a repeater or a cart would
+    const { wall, along } = firstSpot(survey, room), mount = mountOf(survey, kind), n = siblings(survey, 'display').filter(k => isFree(survey, k)).indexOf(kind);
+    const depth = Math.max(...room.walls.flatMap(w => [w.a, w.b]).map(p => -((p[0] - wall.a[0]) * wall.out[0] + (p[1] - wall.a[1]) * wall.out[1])));
+    const set = room.placed[kind]?.[0], p = set ?? inside(room, wall, along + (n % 2 ? -1 : 1) * Math.ceil(n / 2) * 2, mount === 'ceiling' ? depth / 2 : Math.min(1.2, depth / 2));
+    return { wall: stand(p, survey.calcs[kind].facing ?? angleOf(wall.out.map(x => -x)), mount), along: 0, why: set ? 'placed on the plan' : 'a starting place. Drag it on the plan' };
+  }
+  const own = survey.calcs?.[kind] ?? {}, given = wallOf(room, own.wallId), before = siblings(survey, 'display').slice(0, siblings(survey, 'display').indexOf(kind)).filter(k => !isFree(survey, k));
   const at = place => ({ ...place, along: own.along ?? place.along });
   const row = displayRow(survey, room), first = firstSpot(survey, room);
   if (kind in row) return { wall: first.wall, along: row[kind], why: 'side by side in the middle of the wall' };
-  if (!before.length) return first;
+  if (!before.length) return kind === 'display' ? first : at(given && given !== first.wall ? { wall: given, along: given.length / 2, why: 'middle of the wall' } : { wall: first.wall, along: first.wall.length / 2, why: 'middle of the wall' });
   const places = before.map(k => ({ ...displayPlace(survey, room, k), k })), wall = given ?? places[0].wall, here = places.filter(p => p.wall === wall);
   if (own.along != null) return at({ wall, why: 'the wall of the first display' });
   if (!here.length) return at({ wall, along: wall.length / 2, why: 'middle of the wall' });
@@ -149,6 +196,7 @@ const displayOn = (survey, room, wall) => siblings(survey, 'display').find(k => 
 function sharedWall(survey, room, wall, along, width, kind) {
   const typed = survey.calcs?.[kind]?.imageBottom ?? null, inputs = k => survey.calcs?.[k] ?? {};
   const linked = siblings(survey, 'camera').find(k => {
+    if (!['above', 'below'].includes(mountOf(survey, k))) return false;
     const c = inputs(k), w = wallOf(room, c.wallId) ?? (k === 'camera' ? displayPlace(survey, room, 'display').wall : null), lead = w === wall && displayOn(survey, room, wall);
     return lead && Math.abs((c.along ?? lineUp(survey, room, lead).along) - along) <= width / 2 + GAP;
   });
@@ -167,6 +215,16 @@ function onTiles(room, others) {
 /** Speakers and ceiling microphones make room for each other only when both are on the plan. */
 const together = survey => { const on = survey.calcs?.shown ?? []; return !on.length || (on.includes('speakers') && on.includes('arrays')); };
 
+/** Where a camera stands when it is not on a wall. It starts out from the wall it would have had and faces `toward`. */
+function standing(survey, room, kind, wall, along, toward) {
+  const mount = mountOf(survey, kind), set = room.placed[kind]?.[0], tables = room.objects.filter(o => o.kind === 'table').sort((p, q) => q.width * q.depth - p.width * p.depth);
+  const p = set ?? (mount === 'table' && tables[0] ? tables[0].center : inside(room, wall, along, 1.2)), d = sub(toward, p);
+  const angle = survey.calcs?.[kind]?.facing ?? angleOf(len(d) > 0.6 ? d : wall.out.map(x => -x));
+  return { wall: stand(p, angle, mount), angle, why: set ? 'placed on the plan' : 'a starting place. Drag it on the plan' };
+}
+/** Lens heights to start from. Assumptions: 8 inches below the ceiling, a foot above a table top, 5 feet on a tripod. */
+const standHeight = (room, mount) => ({ ceiling: Math.max(0.3, room.ceilingHeight - 0.2), table: 1.05, cart: 1.524 })[mount];
+
 const BACK_LENS = 7 * 0.3048; // clear of heads on the wall behind them. An assumption
 /** A camera of its own for the VIP or presenter areas. It starts beside the room camera, or facing the presenter. */
 function aimedCamera(kind) {
@@ -178,7 +236,7 @@ function aimedCamera(kind) {
     out.area = null; // its own areas, not the seating
     if (!targets.length) throw new RangeError(`Draw a ${vip ? 'VIP' : 'presenter'} area for this camera to aim at`);
     const pts = targets.flatMap(z => z.points), rim = targets.flatMap(z => z.zone.outline), mid = middle(pts), given = room.walls.find(w => w.id === v.wallId);
-    const main = runCalc(survey, room, 'camera'), m = main.result;
+    const main = runCalc(survey, room, 'camera'), m = main.result?.wall.mount ? null : main.result, free = isFree(survey, id);
     let wall = given ?? m?.wall, at = wall && wall.length / 2, why = 'middle of the wall';
     // 2 ft from start, then on the other side, then 4 ft, for as many as there are.
     const beside = (start, len, n) => { const list = Array.from({ length: 24 }, (_, i) => start + (i % 2 ? -1 : 1) * 0.61 * (1 + (i >> 1))).filter(t => t >= 0 && t <= len); return list[n] ?? Math.max(0, Math.min(len, start)); };
@@ -196,13 +254,14 @@ function aimedCamera(kind) {
       const crowd = team.slice(0, turn0).map(k => runCalc(survey, room, k)).filter(x => x.result?.wall === wall && Math.abs(x.values.along - at) < 0.5);
       if (crowd.length) at = beside(at, wall.length, crowd.length - 1);
     }
-    wall ??= room.walls[0]; at ??= wall.length / 2;
+    wall ??= room.walls.find(w => w.id === displaySpot(survey, room).wall.id); at ??= wall.length / 2;
+    if (free) { const s = standing(survey, room, id, wall, at, mid); wall = s.wall; at = 0; v.along = 0; why = s.why; fill('facing', s.angle, 'toward the area'); }
     fill('wallId', wall.id, why); fill('along', at, why);
     const level = vip && m && wall === m.wall;
-    fill('height', level ? main.values.height : Math.min(BACK_LENS, room.ceilingHeight - 0.05), level ? 'level with the room camera' : 'a starting height');
+    fill('height', free ? standHeight(room, v.mount) : level ? main.values.height : Math.min(BACK_LENS, room.ceilingHeight - 0.05), level ? 'level with the room camera' : 'a starting height');
     const c = [wall.a[0] + wall.u[0] * v.along, wall.a[1] + wall.u[1] * v.along], local = p => { const q = sub(p, c); return { p, side: q[0] * wall.u[0] + q[1] * wall.u[1], out: -(q[0] * wall.out[0] + q[1] * wall.out[1]) }; };
     const turn = q => Math.atan2(q.side, q.out) * 180 / Math.PI, turns = rim.map(p => turn(local(p))), wide = Math.max(...turns) - Math.min(...turns) > 170; // the area reaches beside or behind the lens
-    const pan = v.pan !== 'auto' ? v.pan : wide ? turn(local(mid)) : (Math.max(...turns) + Math.min(...turns)) / 2;
+    const pan = free && out.from.facing === 'entered' ? 0 : v.pan !== 'auto' && !free ? v.pan : wide ? turn(local(mid)) : (Math.max(...turns) + Math.min(...turns)) / 2;
     const see = (seats, hfov) => viewArea({ seats, height: v.height, headTop: v.headTop, low: v.low, hfov, pan, tilt: v.tilt, pixels: OUTPUT });
     const range = zoomRange(v), narrow = zoomAngle(range, range.most), hold = h => Math.max(narrow, Math.min(v.wide, h)), edge = rim.map(local);
     let lo = 0, hi = 165; // the narrowest view that holds the area, and a tenth more
@@ -229,24 +288,26 @@ const RUN = {
   vipcam: aimedCamera('vipcam'), prescam: aimedCamera('prescam'),
   display(survey, room, v, fill, out, kind) {
     const spot = displayPlace(survey, room, kind), content = contentOf(survey, kind), spotFar = `far${kind.slice(7)}`;
-    fill('wallId', spot.wall.id, spot.why); fill('along', spot.along, spot.why);
+    fill('wallId', spot.wall.id, spot.why); fill('along', spot.along, spot.why); if (spot.wall.mount) { v.along = 0; fill('facing', angleOf(spot.wall.out.map(x => -x)), 'away from the display wall'); }
     const w = spot.wall, c = [w.a[0] + w.u[0] * v.along, w.a[1] + w.u[1] * v.along];
     const local = p => { const d = sub(p, c); return { p, side: d[0] * w.u[0] + d[1] * w.u[1], out: -(d[0] * w.out[0] + d[1] * w.out[1]) }; }, all = out.area.points.map(local);
     // Mirrored displays split the viewers: each one counts for the nearest display it can see from a fair angle.
     const mirrors = siblings(survey, 'display').filter(k => k !== kind && contentOf(survey, k) === content).map(k => displayPlace(survey, room, k)).map(({ wall: q, along: t }) => p => { const d = sub(p, [q.a[0] + q.u[0] * t, q.a[1] + q.u[1] * t]); return cost(d[0] * q.u[0] + d[1] * q.u[1], -(d[0] * q.out[0] + d[1] * q.out[1])); });
     const nearer = mirrors.length ? all.filter(s => s.out > 0.01 && mirrors.every(f => f(s.p) >= cost(s.side, s.out) - 1e-6)) : all, seats = nearer.length ? nearer : all;
     const front = seats.filter(s => s.out > 0.01);
-    if (!front.length) throw new RangeError('No part of the area is in front of this wall. Choose another display wall');
+    if (!front.length) throw new RangeError(spot.wall.mount ? 'No part of the area is in front of this display. Move or turn it' : 'No part of the area is in front of this wall. Choose another display wall');
     const spotted = room.placed[spotFar]?.[0] && local(room.placed[spotFar][0]);
     const far = spotted ?? front.reduce((m, s) => (Math.hypot(s.side, s.out) > Math.hypot(m.side, m.out) ? s : m));
-    fill('farthest', Math.hypot(far.side, far.out), spotted ? 'set on the plan' : nearer.length && nearer.length < all.length ? 'of those nearest to this display' : out.area.drawn ? 'farthest point of the area drawn' : 'farthest corner of the room');
+    fill('farthest', Math.hypot(far.side, far.out), spotted ? 'set on the plan' : nearer.length && nearer.length < all.length ? 'of those nearest to this display' : out.area.drawn ? 'farthest point of the area drawn' : 'farthest spot in the room');
     const depth = Math.max(...room.walls.flatMap(x => [x.a, x.b]).map(p => local(p).out));
     fill('roomDepth', depth > 0.01 ? depth : v.farthest, 'the deepest point of the room, square to the display wall');
     const panel = v.tech === 'panel', aspect = panel ? 16 / 9 : v.aspect;
     const base = { ratio: v.ratio, elementHeightPct: v.elementHeightPct, verticalPixels: v.verticalPixels, desktopIn: v.desktopIn, imageBottom: 0, eyeHeight: v.eyeHeight, aspect };
     const sized = (mode, more) => sizeDisplay({ mode, farthestViewer: mode === 'legrand' ? v.roomDepth : v.farthest, ...base, ...more });
     if (!panel) fill('diagonalIn', Math.ceil(sized(v.method).minimum.diagonal / 0.0254 - 0.01), 'the smallest that works');
-    const use = { panelIn: panel ? v.panelIn : v.diagonalIn }, shared = sharedWall(survey, room, w, v.along, sized(v.method, use).chosen.width, kind);
+    const use = { panelIn: panel ? v.panelIn : v.diagonalIn }, rough = sized(v.method, use).chosen, shared = sharedWall(survey, room, w, v.along, rough.width, kind);
+    // Hung from the ceiling it starts at 7 feet, clear of heads, or as high as the ceiling lets it. An assumption.
+    if (w.mount === 'ceiling' && shared.link !== 'below' && v.imageBottom == null) Object.assign(shared, { bottom: Math.max(0.3, Math.min(7 * 0.3048, room.ceilingHeight - rough.height - 0.1)), why: 'a starting height under the ceiling' });
     const typed = v.imageBottom, bottom = shared.bottom;
     fill('imageBottom', bottom, shared.why);
     const size = sized(v.method, { ...use, imageBottom: bottom });
@@ -258,7 +319,7 @@ const RUN = {
       const q = displayPlace(survey, room, k), theirs = siblings(survey, 'display').indexOf(k) < siblings(survey, 'display').indexOf(kind) && q.wall === w ? runCalc(survey, room, k).result?.chosen.width ?? roughWidth(survey, room, k) : 0;
       if (theirs && Math.abs(q.along - v.along) < (theirs + size.chosen.width) / 2 - 0.005) warnings.push(`It overlaps ${itemName(survey, k)}.`);
     }
-    if (size.chosen.width > w.length) warnings.push('The image is wider than the wall.');
+    if (!w.mount && size.chosen.width > w.length) warnings.push('The image is wider than the wall.');
     const seen = out.area.drawn ? checkSeats({ seats, imageWidth: size.chosen.width, closest: size.closestViewer }) : null;
     let light = null, led = null;
     if (v.tech === 'projector') {
@@ -281,23 +342,29 @@ const RUN = {
     };
   },
   camera(survey, room, v, fill, out, kind) {
-    const given = wallOf(room, v.wallId), team = siblings(survey, 'camera'), n = team.indexOf(kind);
-    let lead = given ? displayOn(survey, room, given) : n ? null : 'display', spot;
+    const free = isFree(survey, kind), given = free ? null : wallOf(room, v.wallId), team = siblings(survey, 'camera'), n = team.indexOf(kind), solo = v.mount === 'wall';
+    let lead = given ? displayOn(survey, room, given) : n || (solo && isFree(survey, 'display')) ? null : 'display', spot;
     if (lead) spot = lineUp(survey, room, lead);
     else if (given) spot = displaySpot(survey, room, given.id);
     else { // a further camera starts on a wall that has none
       const used = team.slice(0, n).map(k => runCalc(survey, room, k).result?.wall), free = room.walls.filter(w => !used.includes(w) && !w.divider), wall = (free.length ? free : room.walls).reduce((m, w) => (w.length > m.length ? w : m));
       lead = displayOn(survey, room, wall); spot = lead ? lineUp(survey, room, lead) : { wall, along: wall.length / 2, why: 'the longest wall without a room camera' };
     }
+    if (free) {
+      const g = out.area.grid, mid = [0, 1].map(k => g.reduce((s, p) => s + p[k], 0) / g.length), from = spot.wall.mount ? displaySpot(survey, room) : spot, s = standing(survey, room, kind, from.wall, from.along, mid);
+      spot = { wall: s.wall, along: 0, why: s.why }; v.along = 0; fill('facing', s.angle, 'toward the middle of the area');
+    }
+    if (free || solo) lead = null;
     fill('wallId', spot.wall.id, spot.why); fill('along', spot.along, spot.why);
     const holds = siblings(survey, 'display').find(k => runCalc(survey, room, k).result?.shared.cam === kind), own = (holds ?? lead) && runCalc(survey, room, holds ?? lead), d = own?.result, link = holds ? d.shared.link : null;
     const low = v.mount === 'below';
-    if (low) fill('height', holds ? d.shared.lens : LENS_BELOW, link && own.from.imageBottom === 'entered' ? 'just below the display' : 'a usual starting height');
+    if (free) fill('height', standHeight(room, v.mount), 'a starting height');
+    else if (low) fill('height', holds ? d.shared.lens : LENS_BELOW, link && own.from.imageBottom === 'entered' ? 'just below the display' : 'a usual starting height');
     else fill('height', Math.max(0.3, Math.min(d ? d.top + v.gap : 6 * 0.3048, room.ceilingHeight - 0.05)), d ? 'just above the display' : 'a guess, 6 ft');
     const w = spot.wall, c = [w.a[0] + w.u[0] * v.along, w.a[1] + w.u[1] * v.along];
     const local = p => { const q = sub(p, c); return { p, side: q[0] * w.u[0] + q[1] * w.u[1], out: -(q[0] * w.out[0] + q[1] * w.out[1]) }; };
     const seats = out.area.points.map(local), mean = k => out.area.grid.reduce((s, p) => s + p[k], 0) / out.area.grid.length, mid = local([mean(0), mean(1)]);
-    const pan = v.pan === 'auto' ? Math.atan2(mid.side, mid.out) * 180 / Math.PI : v.pan;
+    const pan = free ? 0 : v.pan === 'auto' ? Math.atan2(mid.side, mid.out) * 180 / Math.PI : v.pan;
     const r = viewArea({ seats, height: v.height, headTop: v.headTop, low: v.low, hfov: v.hfov, pan, tilt: v.tilt, pixels: v.pixels });
     const warnings = [];
     if (v.hfov > 100) warnings.push('Very wide lenses distort. Check the edge seats against the maker\'s own coverage drawing.');
@@ -358,3 +425,22 @@ export const kindsOf = survey => ['display', 'speakers', 'arrays', 'table', 'cam
 const MANY = { display: 1, camera: 1, vipcam: 1, prescam: 1 };
 /** Those on one plan: { display, speakers, arrays, table, camera, ... }. */
 export const runAll = (survey, room, kinds = kindsOf(survey)) => Object.fromEntries(kinds.map(kind => [kind, runCalc(survey, room, kind)]));
+
+/**
+ * Puts displays in a row without overlap, 6 inches apart, around where they are now. Those on walls go to the first one's wall.
+ * -> { places: { kind: along or [x, z] }, wall } or { error }
+ */
+export function sideBySide(survey, room, kinds) {
+  const list = kinds.map(k => ({ k, r: runCalc(survey, room, k).result })).filter(x => x.r);
+  if (list.length < 2) return { error: 'Pick two or more displays.' };
+  const { wall, center } = list[0].r, on = r => (r.center[0] - center[0]) * wall.u[0] + (r.center[1] - center[1]) * wall.u[1], same = r => (wall.mount ? true : r.wall === wall);
+  if (list.some(x => !!x.r.wall.mount !== !!wall.mount)) return { error: 'Displays on a wall and displays standing free cannot share a row.' };
+  // Left to right as they are now. Ones from other walls go to the end.
+  list.sort((p, q) => (same(p.r) ? on(p.r) : 1e6) - (same(q.r) ? on(q.r) : 1e6));
+  const widths = list.map(x => x.r.chosen.width), total = widths.reduce((a, b) => a + b, 0) + GAP * (list.length - 1), here = list.filter(x => same(x.r)).map(x => on(x.r));
+  if (!wall.mount && total > wall.length + 0.005) return { error: `Together they are ${formatFtIn(total)} wide and wall ${wall.label} is ${formatFtIn(wall.length)}. Pick smaller sizes first.` };
+  const base = wall.mount ? 0 : (center[0] - wall.a[0]) * wall.u[0] + (center[1] - wall.a[1]) * wall.u[1], mid = base + (Math.min(...here) + Math.max(...here)) / 2;
+  let at = wall.mount ? mid - total / 2 : Math.max(0, Math.min(wall.length - total, mid - total / 2));
+  const places = Object.fromEntries(list.map(({ k }, i) => { const t = at + widths[i] / 2; at += widths[i] + GAP; return [k, wall.mount ? [center[0] + wall.u[0] * t, center[1] + wall.u[1] * t] : t]; }));
+  return { places, wall };
+}

@@ -35,13 +35,13 @@ test('pitch is limited by 1080p on a small wall, and by the viewer on a large on
 });
 test('projector and LED in a survey give clean words, and a chosen size is checked', () => {
   let s = box(24, 18); const r = resolveRoom(s);
-  for (const change of [{ tech: 'projector', throwRatio: 1.2, lumens: 5000 }, { tech: 'dvled' }, { tech: 'dvled', columns: 3840, pitchRule: 'tenx' }, { tech: 'panel', method: 'legrand' }]) plain(calcText(runCalc(setCalc(s, 'display', change), r, 'display')));
+  for (const change of [{ tech: 'projector', throwRatio: 1.2, lumens: 5000 }, { tech: 'dvled' }, { tech: 'dvled', columns: 3840, pitchRule: 'tenx' }, { tech: 'panel' }]) plain(calcText(runCalc(setCalc(s, 'display', change), r, 'display')));
   const p = runCalc(setCalc(s, 'display', { tech: 'projector', diagonalIn: 60 }), r, 'display').result;
   assert.equal(p.usedIn, 60); assert.equal(p.bigEnough, false);
 });
 test('Legrand uses the room depth from the display wall, not the farthest viewer', () => {
   let s = box(20, 14); const r = resolveRoom(s), w = r.walls.find(x => Math.abs(x.length - 14 * FT) < 0.01);
-  s = setCalc(s, 'display', { method: 'legrand', wallId: w.id });
+  s = setCalc(setCalc(s, 'view', { method: 'legrand' }), 'display', { wallId: w.id });
   const c = runCalc(s, r, 'display'); near(c.values.roomDepth / FT, 20, 0.01); near(c.result.minimum.diagonal / IN, 120, 0.1);
 });
 test('mics go on every table, and coffee tables are left out', () => {

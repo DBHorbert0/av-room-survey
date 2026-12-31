@@ -27,3 +27,8 @@ export function itemName(survey, kind) {
 /** What a display shows. Displays with the same letter mirror each other. */
 export const CONTENTS = ['A', 'B', 'C', 'D', 'E', 'F'];
 export const contentOf = (survey, kind) => survey.calcs?.[kind]?.content ?? 'A';
+
+/** Each display and camera can be hidden on the plan, as can a camera's view (fov:camera) and the display coverage (cover). */
+export const isHidden = (survey, key) => !!survey.calcs?.hidden?.includes(key);
+/** Displays and cameras that are selected and moved together. */
+export const groupOf = (survey, kind) => survey.calcs?.groups?.find(g => g.kinds.includes(kind)) ?? null;
