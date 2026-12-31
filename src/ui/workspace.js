@@ -26,7 +26,7 @@ export function workspace(ui) {
   const { $, change, quiet, say, survey } = ui;
   // tool: select, area, tiles or one of ITEM. cam: the camera its card is about. touch: the last press was a finger or Pencil.
   // sel: what is selected, as { kind, i }; for an area kind is 'zone' and i its id. view: the zoom, null to fit the room.
-  const st = { tool: 'select', shape: 'rect', type: 'attendee', snap: true, cam: 'camera', touch: matchMedia('(pointer: coarse)').matches, sel: [], open: null, view: null };
+  const st = { tool: 'select', shape: 'rect', type: 'attendee', snap: true, cam: 'camera', spot: 'far', touch: matchMedia('(pointer: coarse)').matches, sel: [], open: null, view: null };
   let done = null, live = null, drag = null, pinch = null, guides = [], sketch = null, svg = null, size = null, map = null, space = false;
   const fingers = new Map();
 

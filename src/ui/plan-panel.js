@@ -3,7 +3,9 @@ import { LAYERS, EXTRA_CAMERAS } from '../model/calc-inputs.js';
 import { setCalc, setInReport, setPlaced, setZone, setCeiling, setExtra, CEILING_ITEMS } from '../model/calcs.js';
 import { ZONE_TYPES, SHAPES, zoneSize, zoneDims, resizeZone } from '../model/zones.js';
 import { TILES, ceilingGrid, offTile } from '../model/ceiling.js';
-import { calcText } from '../calculators/calc-text.js';
+import { calcText, zoomWords } from '../calculators/calc-text.js';
+import { SHOTS, zoomAngle, shotFrame, zoomFor } from '../calculators/shots.js';
+import { drawShot } from './shot-preview.js';
 import { COLORS, zoneLabel } from '../drawing/coverage.js';
 import { formatArea, formatFtIn } from '../model/units.js';
 import { calcForm } from './calcs.js';
@@ -40,7 +42,7 @@ export function planPanel(ui, ws) {
 
   const rows = t => `<dl>${t.rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
   const warn = t => (t.warnings.length ? `<ul class="bad">${t.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '');
-  const inputs = kind => `<button data-inputs="${kind}">Change inputs</button>`;
+  const inputs = (kind, text = 'Change inputs') => `<button data-inputs="${kind}">${text}</button>`;
   /** The numbers behind a result, closed until asked for. */
   const details = (kind, t, open, more = '') => `<details data-more="${kind}"${open.has(kind) ? ' open' : ''}><summary>Details</summary>${t.error ? '' : `${rows(t)}${more}<ul>${t.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`}${EXTRA_CAMERAS.includes(kind) ? '' : print(kind, 'Print in the report')}</details>`;
   const problem = t => (t.error ? `<p class="bad">${esc(t.error)}</p>` : warn(t));
@@ -55,14 +57,26 @@ export function planPanel(ui, ws) {
       <div class="chips" role="group" aria-label="Reach of this display"><span>Show how far this display reaches by</span>${c.result.reaches.map(r => chip('layer', r.key, `${METHODS[r.key]} ${formatFtIn(r.reach)}`, ws.on(r.key), COLORS[r.key])).join('')}</div>
       <dl>${c.result.others.map(o => `<dt>${esc(o.name)}</dt><dd>${Math.round(o.diagonal / 0.0254)}" minimum${o.classIn ? `, ${o.classIn}" panel` : ', larger than a 110" panel'}</dd>`).join('')}</dl></details>`}${details('display', t, open)}`;
   }
+  // The zoom slider runs on a scale where each doubling takes the same distance, 0 to 1000.
+  const zoomAt = (range, x) => range.most ** (x / 1000), zoomTo = (range, z) => Math.round(1000 * Math.log(z) / Math.log(range.most));
+  /** What the far end sees of someone in the area, and the camera's zoom from its widest view until the picture goes soft. */
+  function shotView(c) {
+    const { range, zoom, shots } = c.result, wide = c.from.hfov === 'survey', share = z => Math.log(z) / Math.log(range.most) * 100;
+    const part = (from, to, cls, name) => (to / from > 1.001 ? `<i class="${cls}" style="width:${(share(to) - share(from)).toFixed(1)}%">${share(to) - share(from) > 17 ? name : ''}</i>` : '');
+    return `<div class="chips" role="group" aria-label="Zoom to">${[['fit', 'Fit the area', wide], ...shots.map(x => [x.shot, SHOTS[x.shot].name, !wide && st.spot === 'far' && Math.abs(zoom / x.zoom - 1) < 0.01])].map(([k, t, on]) => chip('shot', k, t, on)).join('')}</div>
+      <canvas id="c-shot" role="img" aria-label="Preview of the picture sent to the far end"></canvas>
+      <div class="chips" role="group" aria-label="Person shown">${chip('spot', 'far', `Farthest spot, ${formatFtIn(c.result.far)}`, st.spot === 'far')}${chip('spot', 'near', `Nearest, ${formatFtIn(c.result.near)}`, st.spot === 'near')}</div>
+      ${range.most > 1.001 ? `<label class="field">Zoom: <b id="c-zoom-text">${esc(zoomWords(range, zoom))}</b><input type="range" id="c-zoom" min="0" max="1000" step="1" value="${zoomTo(range, zoom)}"></label>
+      <div class="zones" aria-hidden="true">${part(1, range.optical, 'opt', 'Optical')}${part(range.optical, range.clean, 'dig', 'Digital')}${part(range.clean, range.most, 'soft', 'Soft')}</div>` : '<p>This camera has no zoom.</p>'}`;
+  }
   /** The room camera and any extra ones, with the controls of the one picked. */
   function cameraCard(room, all, texts, open) {
     const extra = EXTRA_CAMERAS.filter(k => all[k]), kind = st.cam, c = all[kind], t = texts[kind], v = c.values, own = kind !== 'camera', needs = own && !room.zones.some(z => z.type === AIM[kind]);
     const list = extra.length ? ['camera', ...extra].map(k => `<button type="button" class="zone" data-cam="${k}" aria-pressed="${k === kind}"><i style="background:${COLORS[k]}"></i><span>${CAM[k]}</span><small>${texts[k].error ? 'Needs input' : esc(texts[k].headline)}</small></button>`).join('') : '';
-    const fov = c.result?.hfov ?? 60, tools = `${needs ? `<button data-draw="${AIM[kind]}">Draw a ${ZONE_TYPES[AIM[kind]].name === 'VIP' ? 'VIP' : ZONE_TYPES[AIM[kind]].name.toLowerCase()} area</button>` : ''}${inputs(kind)}${own ? `<button class="danger" data-drop="${kind}">Remove</button>` : ''}`;
+    const fov = c.result?.hfov ?? 60, tools = `${needs ? `<button data-draw="${AIM[kind]}">Draw a ${ZONE_TYPES[AIM[kind]].name === 'VIP' ? 'VIP' : ZONE_TYPES[AIM[kind]].name.toLowerCase()} area</button>` : ''}${inputs(kind, own ? 'Camera specs' : undefined)}${own ? `<button class="danger" data-drop="${kind}">Remove</button>` : ''}`;
     return `${list}<div class="tools small">${EXTRA_CAMERAS.filter(k => !all[k]).map(k => `<button data-camera="${k}">Add ${CAMERAS[k]}</button>`).join('')}</div>
       ${problem(t)}${t.error ? '' : `${own ? '' : `<div class="chips" role="group" aria-label="Camera position">${chip('mount', 'above', 'Above display', v.mount === 'above')}${chip('mount', 'below', 'Below display', v.mount === 'below')}</div>`}
-        ${slider('c-fov', 'Horizontal field of view', `${fov} degrees`, own ? 5 : 30, 140, 5, fov)}${own && c.from.hfov === 'entered' ? '<div class="tools small"><button id="c-fit">Fit the area for me</button></div>' : ''}
+        ${own ? shotView(c) : slider('c-fov', 'Horizontal field of view', `${fov} degrees`, 30, 140, 5, fov)}
         ${slider('c-high', own || !c.result.link ? 'Lens height' : c.result.link === 'above' ? 'Bottom of the display, the camera follows' : 'Lens height, the display follows', formatFtIn(high(c)), 12, own ? 144 : 96, 1, Math.round(high(c) / 0.0254))}`}
       <div class="tools small">${tools}</div>${details(kind, t, open)}`;
   }
@@ -122,10 +136,20 @@ export function planPanel(ui, ws) {
     each('inputs', kind => form.inputs(kind));
     each('auto', kind => change(setPlaced(survey(), room, kind, null), 'Back to the automatic layout. Undo brings your placement back.'));
     each('mount', m => change(setCalc(survey(), 'camera', { mount: m === 'above' ? null : 'below', height: null })));
-    if ($('c-fov')) {
-      $('c-fov').oninput = e => { $('c-fov-text').textContent = `${e.target.value} degrees`; };
-      $('c-fov').onchange = e => change(setCalc(survey(), st.cam, { hfov: st.cam === 'camera' && +e.target.value === 80 ? null : +e.target.value }));
-      click('c-fit', () => change(setCalc(survey(), st.cam, { hfov: null })));
+    if ($('c-shot')) {
+      const { values: v, result: r } = all[st.cam], frame = z => drawShot($('c-shot'), { range: r.range, zoom: z, distance: r[st.spot], headTop: v.headTop, lens: v.height, shot: r.shots[0].shot, standing: st.cam === 'prescam' });
+      const go = z => change(setCalc(survey(), st.cam, { hfov: z == null ? null : +zoomAngle(r.range, Math.max(1, Math.min(r.range.most, z))).toFixed(3) }));
+      frame(r.zoom);
+      each('spot', k => { st.spot = k; draw(); });
+      each('shot', k => { if (k === 'fit') return go(null); const f = shotFrame(k, v.headTop); go(zoomFor(r.range, f.width, Math.hypot(r[st.spot], (f.top + f.bottom) / 2 - v.height))); });
+      if ($('c-zoom')) {
+        $('c-zoom').oninput = e => { const z = zoomAt(r.range, +e.target.value); $('c-zoom-text').textContent = zoomWords(r.range, z); frame(z); };
+        $('c-zoom').onchange = e => go(zoomAt(r.range, +e.target.value));
+      }
+    }
+    if ($('c-high')) {
+      if ($('c-fov')) $('c-fov').oninput = e => { $('c-fov-text').textContent = `${e.target.value} degrees`; };
+      if ($('c-fov')) $('c-fov').onchange = e => change(setCalc(survey(), 'camera', { hfov: +e.target.value === 80 ? null : +e.target.value }));
       const [kind, key] = all[st.cam].result.link === 'above' ? ['display', 'imageBottom'] : [st.cam, 'height'];
       $('c-high').oninput = e => { $('c-high-text').textContent = formatFtIn(e.target.value * 0.0254); };
       $('c-high').onchange = e => change(setCalc(survey(), kind, { [key]: e.target.value * 0.0254 }));

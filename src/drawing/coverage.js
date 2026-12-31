@@ -23,7 +23,7 @@ export function planKey(all, layers, room) {
   add('table', r.table?.spots && count(r.table.count, 'table microphone'));
   add('camera', r.camera && `Camera, ${all.camera.values.hfov} degree view. Red dots are out of view`);
   add('tiles', room.ceiling && room.walls.length && `Ceiling tiles, ${TILES[room.ceiling.tile]}. ${room.ceiling.edge ? 'Edge tiles as entered' : 'Assumed centered'}`);
-  if (layers.includes('camera')) for (const [k, name] of EXTRA) if (r[k]) out.push({ key: k, color: COLORS[k], text: `${name}, ${r[k].hfov} degree view` });
+  if (layers.includes('camera')) for (const [k, name] of EXTRA) if (r[k]) out.push({ key: k, color: COLORS[k], text: `${name}, ${+r[k].hfov.toFixed(1)} degree view` });
   for (const m of r.display?.reaches ?? []) add(m.key, `${m.label}: this display reaches ${formatFtIn(m.reach)}${m.depth ? ' of room depth' : ''}`);
   return out;
 }
@@ -64,7 +64,7 @@ export function drawPlan(s, box, room, calcs, layers, { fixed = false, pad = 16,
     s.poly([[-w, -d], [w, -d], [w, d], [-w, d]].map(([p, q]) => [c[0] + p * ax - q * az, c[1] + p * az + q * ax]), { stroke: GREY, w: 0.5, fill: o.kind === 'column' ? LIGHT : null });
   }
   const cams = on('camera') ? CAMERAS.filter(k => calcs[k]?.result).map(k => ({ ...calcs[k].result, color: COLORS[k] })) : [];
-  for (const cam of cams) {
+  for (const cam of cams) if (!cam.shots) { // the ones that zoom in on one person leave the rest out on purpose
     const step = Math.ceil(cam.missed.length / 250);
     cam.missed.forEach((m, i) => { if (i % step === 0) s.circle(...P(m.p), 1.1, { fill: RED, stroke: null }); });
   }

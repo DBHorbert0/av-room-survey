@@ -20,11 +20,14 @@ const PIXELS = { key: 'pixels', type: 'choice', label: 'Picture sent to the far 
 const TILT = { key: 'tilt', type: 'choice', label: 'Tilt', default: 'auto', advanced: true, options: [['auto', 'Best tilt, worked out for me'], ...Array.from({ length: 23 }, (_, i) => 10 - i * 2.5).map(t => [t, t ? `${Math.abs(t)} degrees ${t > 0 ? 'up' : 'down'}` : 'Level'])] };
 const pan = start => ({ key: 'pan', type: 'choice', label: 'Aim', default: start, advanced: true, options: [['auto', 'At the middle of the area'], [0, 'Straight out from the wall'], ...[10, 20, 30, 40, 50, 60].flatMap(p => [[-p, `${p} degrees toward the left corner`], [p, `${p} degrees toward the right corner`]])] });
 const extraCamera = (headTop, low) => [
-  { key: 'hfov', type: 'choice', label: 'Horizontal field of view', default: 'auto', options: [['auto', 'Fit the area, worked out for me'], ...Array.from({ length: 28 }, (_, i) => [5 + i * 5, `${5 + i * 5} degrees`])] },
-  PIXELS,
+  { key: 'wide', type: 'number', label: 'Widest horizontal view', unit: 'degrees', min: 10, max: 160, default: 72.5 },
+  { key: 'optical', type: 'number', label: 'Optical zoom, 1 for a fixed lens', unit: 'x', min: 1, max: 60, default: 12 },
+  { key: 'sensor', type: 'choice', label: 'Camera sensor', default: 1920, options: [[1920, '1080p'], [3840, '4K']] },
   { key: 'wallId', type: 'wall', label: 'Camera wall', auto: true },
   { key: 'along', type: 'length', label: 'Left corner of that wall to the camera', auto: true },
   { key: 'height', type: 'length', label: 'Lens height above floor', auto: true },
+  { key: 'tele', type: 'number', label: 'Narrowest horizontal view, if the data sheet gives it', unit: 'degrees', min: 0.5, max: 160, default: null, advanced: true },
+  { key: 'hfov', type: 'number', label: 'View shown on the plan', unit: 'degrees', min: 0.2, max: 160, auto: true, advanced: true },
   TILT, pan('auto'),
   { key: 'headTop', type: 'length', label: 'Highest point to show, top of head', default: headTop * FT, advanced: true },
   { key: 'low', type: 'length', label: 'Lowest point to show', default: low * FT, advanced: true },
@@ -94,7 +97,7 @@ export const CALC_INPUTS = {
     { key: 'low', type: 'length', label: 'Lowest point to show, table top', default: 2.5 * FT, advanced: true },
   ],
   vipcam: extraCamera(4.75, 2.5), // seated
-  prescam: extraCamera(6.25, 3), // standing, waist up
+  prescam: extraCamera(6, 3), // standing, waist up
 };
 
 /** Says what is wrong with a file's calculator settings, or null. */

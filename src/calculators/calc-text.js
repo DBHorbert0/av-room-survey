@@ -1,4 +1,5 @@
 // Words for calculator results, shared by the screen and the report. No interface code.
+import { SHOTS, zoomKind, zoomAngle, realPixels } from './shots.js';
 import { formatFtIn, formatArea } from '../model/units.js';
 import { METHODS } from './display.js';
 import { ZONE_TYPES } from '../model/zones.js';
@@ -21,16 +22,29 @@ export function calcText(c) {
 
 const aimWords = a => (Math.abs(a) < 0.5 ? 'Straight out' : `${Math.round(Math.abs(a))} degrees toward the ${a > 0 ? 'right' : 'left'} corner`);
 const tiltWords = t => (Math.abs(t) < 0.05 ? 'level' : `${Math.abs(t)} degree${Math.abs(t) === 1 ? '' : 's'} ${t > 0 ? 'up' : 'down'}`);
+const deg = a => `${+a.toFixed(1)} degrees`, times = z => `${z.toFixed(1)}x`;
+/** The zoom in words, as the data sheet counts it: optical first, then digital on top. */
+export function zoomWords(range, zoom) {
+  const kind = zoomKind(range, zoom), more = zoom / range.optical;
+  return kind === 'optical' ? `${times(zoom)} optical` : `${range.optical > 1.05 ? `${times(range.optical)} optical and ` : ''}${times(more)} digital, ${kind === 'digital' ? 'still 1080p' : `${Math.round(realPixels(range, zoom) * 9 / 16)}p of real detail`}`;
+}
+const shotHeadline = shots => {
+  const good = shots.filter(x => x.ok), names = good.map(x => SHOTS[x.shot].name), digital = good.some(x => x.how === 'digital');
+  if (!shots[0].ok) return `Fails: no ${SHOTS[shots[0].shot].name.toLowerCase()}`;
+  return `${names.join(' and ').replace(' and M', ' and m')}${digital ? ', with digital zoom' : ''}`;
+};
 const extraCamera = (r, v, c) => ({
-  headline: r.seen >= 0.995 ? 'Whole area in view' : `${pct(r.seen)} of the area in view`,
+  headline: shotHeadline(r.shots),
   rows: [
-    ['Field of view', `${r.hfov} degrees wide, ${Math.round(r.verticalFov)} high${v.hfov === 'auto' ? ', to fit the area' : ''}`],
-    ...(r.room && r.room > r.hfov * 1.05 ? [['Zoom', `${(Math.tan(r.room * Math.PI / 360) / Math.tan(r.hfov * Math.PI / 360)).toFixed(1)}x closer than the room camera's ${r.room} degrees`]] : []),
-    ['Detail at the far side', r.density == null ? '-' : `${Math.round(r.density * 0.3048)} pixels per foot`],
+    ...r.shots.map(x => [SHOTS[x.shot].name, `${x.ok ? 'Yes' : 'No'}. ${x.fits ? '' : 'Nearest spot is too close. '}Needs ${times(Math.max(1, x.zoom))} at the far side${x.how === 'digital' ? ', part of it digital' : ''}. Works from ${ft(x.closest)} to ${ft(x.opticalReach)}${r.range.digital > 1 ? `, or ${ft(x.reach)} with digital zoom` : ''}`]),
+    ['Distance to the area', `${ft(r.near)} to ${ft(r.far)}`],
+    ['Lens', `${deg(v.wide)} at its widest, ${deg(zoomAngle(r.range, r.range.optical))} at ${times(v.optical)} optical${c.from.wide === 'default' && c.from.optical === 'default' ? ', assumed' : ''}`],
+    ['Whole area in one picture', r.holds ? 'Yes' : 'No, not even at its widest'],
+    ['View shown on the plan', `${deg(r.hfov)}, ${zoomWords(r.range, r.zoom)}${c.from.hfov === 'survey' ? ', to fit the area' : ''}`],
     ['Camera', `Wall ${r.wall.label}, ${ft(v.along)} from left corner${c.why.along ? `, ${c.why.along}` : ''}`],
     ['Lens height', `${ft(v.height)}${c.why.height ? `, ${c.why.height}` : ''}`], ['Aim and tilt', `${aimWords(r.pan)}, ${tiltWords(r.tilt)}`],
   ],
-  notes: [`Shows each person from ${ft(v.low)} to ${ft(v.headTop)}. The view fits the area with a tenth to spare.`, 'Check that the camera can zoom this far, and that its data sheet gives the horizontal field of view.', 'People blocking each other and lens distortion are not checked. The picture is 16:9.'],
+  notes: ['A medium close-up is 2\' 3" of picture height, 3" above the head. A full shot runs from 6" above the head to 6" below the feet.', `Heads are taken at ${ft(v.headTop)}. Zoom is checked at the farthest spot of the area and room to fit at the nearest.`, 'Digital zoom counts until the picture drops below 1080p: 2x for a 4K sensor, none for 1080p. Check that the camera crops from its full sensor.', 'Use the horizontal view from the data sheet. The shot is taken as seen straight on. A high or steep camera looks down on people. Pan and tilt limits and people in the way are not checked.'],
 });
 
 const TEXT = {

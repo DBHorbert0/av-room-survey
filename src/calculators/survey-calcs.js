@@ -7,6 +7,7 @@ import { inZone, loopEdges } from '../model/zones.js';
 import { tileSpot, apart } from '../model/ceiling.js';
 import { sizeDisplay, checkSeats, heightPerDistance, METHODS } from './display.js';
 import { viewArea } from './camera.js';
+import { zoomRange, zoomAngle, angleZoom, realPixels, checkShot, OUTPUT } from './shots.js';
 import { tableMics } from './microphones.js';
 import { projectorLight, ledPitch } from './screens.js';
 import { sampleArea, speakersInArea, arraysInArea, speakersAt, arraysAt } from './area.js';
@@ -145,18 +146,22 @@ function aimedCamera(kind) {
     const c = [wall.a[0] + wall.u[0] * v.along, wall.a[1] + wall.u[1] * v.along], local = p => { const q = sub(p, c); return { p, side: q[0] * wall.u[0] + q[1] * wall.u[1], out: -(q[0] * wall.out[0] + q[1] * wall.out[1]) }; };
     const turn = q => Math.atan2(q.side, q.out) * 180 / Math.PI, turns = rim.map(p => turn(local(p))), wide = Math.max(...turns) - Math.min(...turns) > 170; // the area reaches beside or behind the lens
     const pan = v.pan !== 'auto' ? v.pan : wide ? turn(local(mid)) : (Math.max(...turns) + Math.min(...turns)) / 2;
-    const see = (seats, hfov) => viewArea({ seats, height: v.height, headTop: v.headTop, low: v.low, hfov, pan, tilt: v.tilt, pixels: v.pixels });
-    let hfov = v.hfov;
-    if (hfov === 'auto') { // the narrowest view that holds the area, and a tenth more
-      const edge = rim.map(local);
-      let lo = 3, hi = 140;
-      while (hi - lo > 1) { const h = Math.round((lo + hi) / 2); if (see(edge, h).seen >= 0.999) hi = h; else lo = h; }
-      hfov = Math.min(140, Math.ceil(hi * 1.1));
+    const see = (seats, hfov) => viewArea({ seats, height: v.height, headTop: v.headTop, low: v.low, hfov, pan, tilt: v.tilt, pixels: OUTPUT });
+    const range = zoomRange(v), narrow = zoomAngle(range, range.most), hold = h => Math.max(narrow, Math.min(v.wide, h)), edge = rim.map(local);
+    let lo = 0, hi = 165; // the narrowest view that holds the area, and a tenth more
+    while (hi - lo > 1) { const h = (lo + hi) / 2; if (see(edge, h).seen >= 0.999) hi = h; else lo = h; }
+    const fit = Math.ceil(hi * 1.1);
+    fill('hfov', hold(fit), 'to fit the area');
+    const hfov = hold(v.hfov), zoom = Math.max(1, angleZoom(range, hfov)), r = see(pts.map(local), hfov), warnings = [];
+    const away = [...pts, ...rim].map(p => len(sub(p, c))), near = Math.min(...away), far = Math.max(...away);
+    const shots = (vip ? ['medium'] : ['full', 'medium']).map(k => checkShot(range, k, v.headTop, { near, far, lens: v.height }));
+    for (const x of shots) {
+      const name = x.shot === 'full' ? 'full shot' : 'medium close-up';
+      if (!x.fits) warnings.push(`${x.shot === 'full' ? 'Fails: t' : 'T'}he nearest spot is too close for a ${name}. Keep people ${formatFtIn(x.closest)} from the lens, or use a wider lens.`);
+      if (x.how === 'soft') warnings.push(`${vip || x.shot === 'full' ? 'Fails: a' : 'A'} ${name} at the far side needs ${x.zoom.toFixed(1)}x zoom. This camera reaches it up to ${formatFtIn(x.reach)} away${range.digital > 1 ? ', counting digital zoom' : ''}.`);
     }
-    const r = see(pts.map(local), hfov), warnings = [];
-    if (r.seen < 0.995) warnings.push('Part of the area is out of view.');
     if (v.height > room.ceilingHeight) warnings.push('The camera is above the ceiling.');
-    return { ...r, hfov, pan, warnings, wall, center: c, zones: targets.map(z => z.zone), room: m?.hfov ?? null };
+    return { ...r, density: r.density && r.density * Math.min(1, realPixels(range, zoom) / OUTPUT), hfov, zoom, range, shots, near, far, holds: fit <= v.wide, pan, warnings, wall, center: c, zones: targets.map(z => z.zone) };
   };
 }
 

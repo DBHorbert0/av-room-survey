@@ -65,10 +65,13 @@ test('VIP and presenter cameras: added, aimed at their own areas, removed', () =
   assert.match(runCalc(s, r, 'vipcam').error, /VIP area/); assert.match(runCalc(s, r, 'prescam').error, /presenter area/);
   s = put(put(s, 'vip', 24, 6, 4, 4), 'presenter', 2, 12, 4, 3); s = setCalc(s, 'display', { wallId: r.walls.find(w => w.out[0] < -0.9).id }); r = resolveRoom(s);
   const all = runAll(s, r), v = all.vipcam.result, p = all.prescam.result, c = all.camera.result;
-  assert.equal(v.wall.id, c.wall.id); near(all.vipcam.values.height, all.camera.values.height); assert.ok(v.seen > 0.995 && v.hfov < c.hfov && v.density > c.density, `${v.seen} ${v.hfov}`);
+  assert.equal(v.wall.id, c.wall.id); near(all.vipcam.values.height, all.camera.values.height); assert.ok(v.seen > 0.995 && v.hfov < c.hfov && v.shots[0].ok, `${v.seen} ${v.hfov}`);
   assert.ok(p.wall.id !== c.wall.id && p.seen > 0.995, `${p.wall.label} ${p.seen}`); const back = Math.hypot(...[0, 1].map(k => p.center[k] - at(r, 4, 13.5)[k])); assert.ok(back > 20 * FT, 'faces the presenter from the back');
   for (const k of ['vipcam', 'prescam']) assert.ok(!/undefined|NaN|Infinity/.test(JSON.stringify(calcText(all[k]))));
+  assert.equal(calcText(all.vipcam).headline, 'Medium close-up'); assert.equal(calcText(all.prescam).headline, 'Full shot and medium close-up');
+  const fixed = runCalc(setCalc(s, 'prescam', { optical: 4 }), r, 'prescam'); assert.match(calcText(fixed).headline, /^Full shot$/); assert.ok(calcText(fixed).warnings.some(w => /^A medium/.test(w)));
+  const none = calcText(runCalc(setCalc(s, 'vipcam', { optical: 1, sensor: 3840 }), r, 'vipcam')); assert.match(none.headline, /^Fails/); assert.match(none.warnings[0], /^Fails: a medium/);
   const copy = readSurvey(JSON.parse(JSON.stringify(s))); assert.deepEqual(copy.calcs.extra, ['vipcam', 'prescam']); assert.throws(() => readSurvey({ ...structuredClone(s), calcs: { extra: ['x'] } }));
   const words = JSON.stringify(reportSet(setInReport(setInReport(s, 'camera', true), 'plan', true)).sheets.map(x => x.items)); assert.match(words, /VIP camera/); assert.match(words, /Presenter camera/);
-  assert.ok(!('prescam' in setExtra(setCalc(s, 'prescam', { hfov: 20 }), 'prescam', false).calcs));
+  assert.ok(!('prescam' in setExtra(setCalc(s, 'prescam', { hfov: 20.5 }), 'prescam', false).calcs));
 });
